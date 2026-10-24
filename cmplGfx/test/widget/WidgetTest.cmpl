@@ -96,11 +96,29 @@ Slider stepSlider = {
 };
 
 static char switchStates[][] = {
-	"Option 1", "Option 2", "Option 3", "Option 4", "Option 5",
+	"Option 1", "Option 2", "Option 3"
 };
 Switch switch = {
-	text: "Multi switch",
+	text: "Text switch",
 	states: switchStates,
+};
+
+Switch switchCheck = {
+	text: "Check switch",
+	states: switchStates,
+	onDraw: Switch.drawCheck,
+};
+
+Switch switchRadio = {
+	text: "Radio switch",
+	states: switchStates,
+	onDraw: Switch.drawRadio,
+};
+
+Switch switchToggle = {
+	text: "Toggle switch",
+	states: switchStates,
+	onDraw: Switch.drawToggle,
 };
 
 Button printStyle = {
@@ -127,6 +145,9 @@ Window.show(Widget(0, 0, style).addItems(
 	slider,
 
 	switch,
+	switchRadio,
+	switchCheck,
+	switchToggle,
 	printStyle,
 
 	null, stepSlider,

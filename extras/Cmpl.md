@@ -2127,6 +2127,8 @@ Record used for debugging purposes, containing expected, returned and an array o
 - `NotEquals(expected: variant, returned: variant, details: variant[]): NotEquals`: Create a not equals record for inspection from expected and returned
 - `assertEq(expected: int64, returned: int64, message: char[*], details: variant[]): void`: abort execution if the returned value is not equal to the expected value
 - `assertEq(expected: int64, returned: int64): void`: abort execution if the returned value is not equal to the expected value
+- `assertEq(expected: float64, returned: float64, message: char[*], details: variant[]): void`: abort execution if the returned value is not equal to the expected value
+- `assertEq(expected: float64, returned: float64): void`: abort execution if the returned value is not equal to the expected value
 - `assertEq(expected: bool, returned: bool, message: char[*], details: variant[]): void`: abort execution if the returned value is not equal to the expected value
 
 ## cmplStd/lib.cmpl
@@ -3192,7 +3194,8 @@ Byte writer writing to a file through a 1 KiB buffer
 - `positionY(rectangle: Rect, y: int32): void`: Sets the y position of the given `rectangle`.
 - `position(rectangle: Rect, x: int32, y: int32): void`: Sets the x and y position of the given `rectangle`.
 - `adjust(rect: Rect, dx0: int32, dy0: int32, dx1: int32, dy1: int32): void`: Moves each edge of the given `rect` by the given deltas: `x0` by `dx0`, `y0` by `dy0`, `x1` by `dx1` and `y1` by `dy1`.
-- `padded(rect: Rect, padding: int32): void`: Grows the given `rect` by `padding` on each side, a negative `padding` shrinks it.
+- `padded(rect: Rect, padding: int32): void`: Grows the given `rect` by `padding` on each side, a negative value shrinks it.
+- `padded(rect: Rect, x: int32, y: int32): void`: Grows the given `rect` by `x` vertically, and by `y` horizontally, a negative value shrinks it.
 - `translate(rectangle: Rect, dx: int32, dy: int32): void`: Moves the given `rectangle` by `dx` and `dy`.
 - `translateX(rectangle: Rect, dx: int32): void`: Moves the given `rectangle` horizontally by `dx`.
 - `translateY(rectangle: Rect, dy: int32): void`: Moves the given `rectangle` vertically by `dy`.
@@ -3517,6 +3520,9 @@ Switch is a button cycling through a list of states on each click
 - `onCreate(this: Switch, parent: View): void`: Callback function executed when the view is created
 - `onKeyEvent(this: Switch, event: KeyEvent): State`: Callback function executed when the view receives a KeyEvent: press or release
 - `onMeasure(this: Switch, rect: Rect): bool`: Callback function executed when the view needs to be measured
+- `drawCheck(this: Switch, offs: Image, rect: Rect): void`: Draws the switch as a checkbox, using a rectangle on the right side
+- `drawRadio(this: Switch, offs: Image, rect: Rect): void`: Draws the switch as a radio button, using a circle on the right side
+- `drawToggle(this: Switch, offs: Image, rect: Rect): void`: Draws the switch as a toggle, the default visualization with no states
 - `onDraw(this: Switch, offs: Image, rect: Rect): void`: Callback function executed when the view needs to be drawn
 
 ## Input

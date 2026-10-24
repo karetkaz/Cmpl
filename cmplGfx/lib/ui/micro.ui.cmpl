@@ -1322,6 +1322,7 @@ bool hasPressed(Layout this, View items...) {
 /// Invalidate the view, so the next frame it will be redrawn, and measured in case `layout` is set to true
 void invalidate(View view, bool layout) {
 	Widget widget = getWidget(&view);
+	if (widget == null) {return;}
 	widget.measure |= layout;
 	widget.redraw = true;
 }

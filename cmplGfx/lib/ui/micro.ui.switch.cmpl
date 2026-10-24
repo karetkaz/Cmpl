@@ -130,37 +130,99 @@ struct Switch: Button {
 		return View.onMeasure(this, &rect);
 	}
 
+	/// Draws the switch as a checkbox, using a rectangle on the right side
+	static void drawCheck(Switch this, Image offs, Rect rect) {
+		int32 round = 2;
+		Rect onOffRect = {
+			x0: rect.x0,
+			y0: rect.y0,
+			x1: rect.x0 + rect.height(),
+			y1: rect.y1,
+		};
+		Style.align(rect, &onOffRect, Style.right);
+		rect.x1 = onOffRect.x0; // text overflow
+
+		Style style! = this.style;
+		onOffRect.padded(-style.padding);
+		offs.fillRRect(onOffRect, round, style.valueColor);
+
+		if (this.selected == 0) {
+			onOffRect.padded(-onOffRect.height() / 8);
+			offs.fillRRect(onOffRect, round, style.backgroundColor);
+		}
+		else if (this.selected != 1) {
+			onOffRect.padded(-onOffRect.height() / 8, -onOffRect.height() * 3 / 8);
+			offs.fillRRect(onOffRect, 2, style.backgroundColor);
+		}
+		View.onDraw(this, offs, rect, this.text, null);
+	}
+
+	/// Draws the switch as a radio button, using a circle on the right side
+	static void drawRadio(Switch this, Image offs, Rect rect) {
+		Rect onOffRect = {
+			x0: rect.x0,
+			y0: rect.y0,
+			x1: rect.x0 + rect.height(),
+			y1: rect.y1,
+		};
+		Style.align(rect, &onOffRect, Style.right);
+		rect.x1 = onOffRect.x0; // text overflow
+
+		Style style! = this.style;
+		onOffRect.padded(-style.padding);
+		offs.fillRRect(onOffRect, rect.height(), style.valueColor);
+
+		if (this.selected == 0) {
+			onOffRect.padded(-onOffRect.height() / 8);
+			offs.fillRRect(onOffRect, rect.height(), style.backgroundColor);
+		}
+		else if (this.selected != 1) {
+			onOffRect.padded(-onOffRect.height() / 8, -onOffRect.height() * 3 / 8);
+			offs.fillRRect(onOffRect, 2, style.backgroundColor);
+		}
+		View.onDraw(this, offs, rect, this.text, null);
+	}
+
+	/// Draws the switch as a toggle, the default visualization with no states
+	static void drawToggle(Switch this, Image offs, Rect rect) {
+		Rect onOffRect = {
+			x0: rect.x0,
+			y0: rect.y0,
+			x1: rect.x0 + rect.height() * 3 / 2,
+			y1: rect.y1,
+		};
+		Style.align(rect, &onOffRect, Style.right);
+		rect.x1 = onOffRect.x0; // text overflow
+
+		Style style! = this.style;
+		onOffRect.padded(-style.padding);
+		uint32 color = style.focusedColor;
+		if (this.selected != 0) {
+			color = style.valueColor;
+		}
+		else if (this.isFocused()) {
+			color = style.backgroundColor;
+		}
+		offs.fillRRect(onOffRect, onOffRect.height() / 2, color);
+
+		if (this.selected == 1) {
+			onOffRect.x0 = onOffRect.x1 - onOffRect.height();
+			onOffRect.padded(-onOffRect.height() / 8);
+		}
+		else if (this.selected == 0) {
+			onOffRect.x1 = onOffRect.x0 + onOffRect.height();
+			onOffRect.padded(-onOffRect.height() / 8);
+		} else {
+			onOffRect.padded(-onOffRect.height() / 8, -onOffRect.height() * 3 / 8);
+		}
+
+		offs.fillRRect(onOffRect, onOffRect.height() / 2, style.textColor);
+		View.onDraw(this, offs, rect, this.text, null);
+	}
+
 	void onDraw^(Switch this, Image offs, Rect rect) {
 		if (this.states.length == 0) {
-			Rect onOffRect = {
-				x0: rect.x0,
-				y0: rect.y0,
-				x1: rect.x0 + rect.height() * 3 / 2,
-				y1: rect.y1,
-			};
-			Style.align(rect, &onOffRect, Style.right);
-			rect.x1 = onOffRect.x0;
-
-			Style style! = this.style;
-			onOffRect.padded(-style.padding);
-			uint32 color = style.focusedColor;
-			if (this.selected != 0) {
-				color = style.valueColor;
-			}
-			else if (this.isFocused()) {
-				color = style.hoveredColor;
-			}
-			offs.fillRRect(onOffRect, onOffRect.height() / 2, color);
-
-			if (this.selected != 0) {
-				onOffRect.x0 = onOffRect.x1 - onOffRect.height();
-			} else {
-				onOffRect.x1 = onOffRect.x0 + onOffRect.height();
-			}
-
-			onOffRect.padded(-style.padding / 3);
-			offs.fillOval(onOffRect, style.textColor);
-			View.onDraw(this, offs, rect, this.text, null);
+			drawToggle(this, offs, rect);
 		} else {
 			char value[] = this.states[this.selected];
 			View.onDraw(this, offs, rect, this.text, value);

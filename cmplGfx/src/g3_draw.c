@@ -1,4 +1,5 @@
 #include <math.h>
+#include <string.h>
 #include "gx_surf.h"
 #include "g3_draw.h"
 #include "util.h"
@@ -407,16 +408,19 @@ static void draw_tri_part(GxImage dst, GxRect roi, edge l, edge r, GxImage tex, 
 			while (offs < rx) {
 				if (zBuff[offs] > (uint32_t) v.z) {
 					zBuff[offs] = v.z;
-					if (tex) {
-						argb col;
-						col.val = getPixelLinear(tex, v.s, v.t);
-						cBuff[offs].b = sat_s8((v.b >> 15) * (col.b + (col.b >> 7)) >> 8);
-						cBuff[offs].g = sat_s8((v.g >> 15) * (col.g + (col.g >> 7)) >> 8);
-						cBuff[offs].r = sat_s8((v.r >> 15) * (col.r + (col.r >> 7)) >> 8);
+					if (tex != NULL) {
+						argb col = { .val = getPixelLinear(tex, v.s, v.t) };
+						cBuff[offs] = make_rgb(0,
+							sat_s8((v.r >> 15) * (col.r + (col.r >> 7)) >> 8),
+							sat_s8((v.g >> 15) * (col.g + (col.g >> 7)) >> 8),
+							sat_s8((v.b >> 15) * (col.b + (col.b >> 7)) >> 8)
+						);
 					} else {
-						cBuff[offs].b = (uint8_t) (v.b >> 16);
-						cBuff[offs].g = (uint8_t) (v.g >> 16);
-						cBuff[offs].r = (uint8_t) (v.r >> 16);
+						cBuff[offs] = make_rgb(0,
+							v.r >> 16 & 0xff,
+							v.g >> 16 & 0xff,
+							v.b >> 16 & 0xff
+						);
 					}
 				}
 				span_next(&v);
@@ -621,13 +625,20 @@ int drawMesh(GxImage dst, GxMesh msh, camera cam, GxLight lights, int mode) {
 	}
 
 	if ((mode & keep_buff) == 0) {
-		int *cBuff = (void *) dst->basePtr;
-		for (int e = 0; e < dst->width * dst->height; e += 1) {
-			cBuff[e] = 0;
+		bltProc colFill = getBltProc(blt_set_col, blt_cvt_32);
+		if (colFill == NULL) {
+			return 0;
 		}
-		int *zBuff = (void *) dst->tempPtr;
-		for (int e = 0; e < dst->width * dst->height; e += 1) {
-			zBuff[e] = 0x3fffffff;
+
+		uint32_t *cBuff = (uint32_t *) dst->basePtr;
+		uint32_t cColor = 0;
+		uint32_t *zBuff = (uint32_t *) dst->tempPtr;
+		uint32_t zColor = 0x3fffffff;
+		for (int y = 0; y < dst->height; y += 1) {
+			colFill(cBuff, (void*) &cColor, NULL, dst->width);
+			cBuff += dst->width;
+			colFill(zBuff, (void*) &zColor, NULL, dst->width);
+			zBuff += dst->width;
 		}
 	}
 

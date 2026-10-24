@@ -59,28 +59,16 @@ struct IntButton: View {
 	void onDraw^(IntButton this, Image offs, Rect rect) {
 		Style style! = this.style;
 		style.align(rect, &rect, this.text);
-		offs.drawText(rect, style.font, this.text, style.textColor);
-	}
-}
-
-struct DayButton: IntButton {
-	Timestamp timestamp = Timestamp(0, Timeunit.Millis);
-
-	void onDraw^(IntButton this, Image offs, Rect rect) {
-		Style style! = this.style;
-		style.align(rect, &rect, this.text);
 		int32 color = this.enabled ? style.textColor : style.focusedColor;
 		offs.drawText(rect, style.font, this.text, color);
 	}
 }
 
-struct WeekButton: IntButton {
-
-	void onDraw(WeekButton this, Image offs, Rect rect, Style style!) {
-		style.align(rect, &rect, this.text);
-		offs.drawText(rect, style.font, this.text, style.valueColor);
-	}
+struct DayButton: IntButton {
+	Timestamp timestamp = Timestamp(0, Timeunit.Millis);
 }
+
+struct WeekButton: IntButton { }
 
 struct DatePicker: Layout {
 	Timestamp timestamp = Timestamp.now();
@@ -89,6 +77,7 @@ struct DatePicker: Layout {
 	IntButton btnDay = null;
 	Layout btnDays = null;
 	bool header = true;
+	Style weekStyle = Widget.defaultStyle;
 
 	void onSelect(DatePicker this, DayButton day) {
 		this.setFocused(day);
@@ -198,25 +187,16 @@ struct DatePicker: Layout {
 			enabled: false,
 		};
 		View btnDays[] = {
-			Button {text: "Week", enabled: false},
-			Button {text: "Mon", enabled: false},
-			Button {text: "Tue", enabled: false},
-			Button {text: "Wed", enabled: false},
-			Button {text: "Thu", enabled: false},
-			Button {text: "Fri", enabled: false},
-			Button {text: "Sat", enabled: false},
-			Button {text: "Sun", enabled: false},
+			Button {text: "Week", enabled: false, style: this.weekStyle},
+			Button {text: "Mon", enabled: false, style: this.weekStyle},
+			Button {text: "Tue", enabled: false, style: this.weekStyle},
+			Button {text: "Wed", enabled: false, style: this.weekStyle},
+			Button {text: "Thu", enabled: false, style: this.weekStyle},
+			Button {text: "Fri", enabled: false, style: this.weekStyle},
+			Button {text: "Sat", enabled: false, style: this.weekStyle},
+			Button {text: "Sun", enabled: false, style: this.weekStyle},
 
-			WeekButton {enabled: false},
-			DayButton {data: this, onClick: setDate},
-			DayButton {data: this, onClick: setDate},
-			DayButton {data: this, onClick: setDate},
-			DayButton {data: this, onClick: setDate},
-			DayButton {data: this, onClick: setDate},
-			DayButton {data: this, onClick: setDate},
-			DayButton {data: this, onClick: setDate},
-
-			WeekButton {enabled: false},
+			WeekButton {enabled: false, style: this.weekStyle},
 			DayButton {data: this, onClick: setDate},
 			DayButton {data: this, onClick: setDate},
 			DayButton {data: this, onClick: setDate},
@@ -225,7 +205,7 @@ struct DatePicker: Layout {
 			DayButton {data: this, onClick: setDate},
 			DayButton {data: this, onClick: setDate},
 
-			WeekButton {enabled: false},
+			WeekButton {enabled: false, style: this.weekStyle},
 			DayButton {data: this, onClick: setDate},
 			DayButton {data: this, onClick: setDate},
 			DayButton {data: this, onClick: setDate},
@@ -234,7 +214,7 @@ struct DatePicker: Layout {
 			DayButton {data: this, onClick: setDate},
 			DayButton {data: this, onClick: setDate},
 
-			WeekButton {enabled: false},
+			WeekButton {enabled: false, style: this.weekStyle},
 			DayButton {data: this, onClick: setDate},
 			DayButton {data: this, onClick: setDate},
 			DayButton {data: this, onClick: setDate},
@@ -243,7 +223,7 @@ struct DatePicker: Layout {
 			DayButton {data: this, onClick: setDate},
 			DayButton {data: this, onClick: setDate},
 
-			WeekButton {enabled: false},
+			WeekButton {enabled: false, style: this.weekStyle},
 			DayButton {data: this, onClick: setDate},
 			DayButton {data: this, onClick: setDate},
 			DayButton {data: this, onClick: setDate},
@@ -252,7 +232,16 @@ struct DatePicker: Layout {
 			DayButton {data: this, onClick: setDate},
 			DayButton {data: this, onClick: setDate},
 
-			WeekButton {enabled: false},
+			WeekButton {enabled: false, style: this.weekStyle},
+			DayButton {data: this, onClick: setDate},
+			DayButton {data: this, onClick: setDate},
+			DayButton {data: this, onClick: setDate},
+			DayButton {data: this, onClick: setDate},
+			DayButton {data: this, onClick: setDate},
+			DayButton {data: this, onClick: setDate},
+			DayButton {data: this, onClick: setDate},
+
+			WeekButton {enabled: false, style: this.weekStyle},
 			DayButton {data: this, onClick: setDate},
 			DayButton {data: this, onClick: setDate},
 			DayButton {data: this, onClick: setDate},
@@ -324,6 +313,12 @@ struct DatePicker: Layout {
 		this.addItems(Style.fill, this.btnDays);
 		Layout.onCreate(&this, parent);
 
+		// add a different color for week numbers and week day names
+		uint32 weekColor = uint32(mix_rgb8(128, argb(this.style.backgroundColor), argb(this.style.valueColor)));
+		this.weekStyle = this.style;
+		this.weekStyle.valueColor = weekColor;
+		this.weekStyle.focusedColor = weekColor;
+
 		Timestamp initValue = this.timestamp;
 		this.timestamp = Timestamp(0, Timestamp.precision);
 		this.update(initValue);
@@ -335,6 +330,7 @@ DebugView debugView = {
 };
 
 static Style centeredStyle! = {
+	...Widget.defaultStyle,
 	align: Style.center,
 };
 
@@ -348,18 +344,18 @@ Window.show(Widget(-10, -10, centeredStyle)
 /* Todo: show each month of the year
 Datetime now = Datetime(Timestamp.now());
 DatePicker months[] = {
-	{header: false, timestamp: Timestamp(Datetime(now.year, 1, 1))};
-	{header: false, timestamp: Timestamp(Datetime(now.year, 2, 1))};
-	{header: false, timestamp: Timestamp(Datetime(now.year, 3, 1))};
-	{header: false, timestamp: Timestamp(Datetime(now.year, 4, 1))};
-	{header: false, timestamp: Timestamp(Datetime(now.year, 5, 1))};
-	{header: false, timestamp: Timestamp(Datetime(now.year, 6, 1))};
-	{header: false, timestamp: Timestamp(Datetime(now.year, 7, 1))};
-	{header: false, timestamp: Timestamp(Datetime(now.year, 8, 1))};
-	{header: false, timestamp: Timestamp(Datetime(now.year, 9, 1))};
-	{header: false, timestamp: Timestamp(Datetime(now.year, 10, 1))};
-	{header: false, timestamp: Timestamp(Datetime(now.year, 11, 1))};
-	{header: false, timestamp: Timestamp(Datetime(now.year, 12, 1))};
+	{header: false, timestamp: Timestamp(Datetime(now.year, 1, 1))},
+	{header: false, timestamp: Timestamp(Datetime(now.year, 2, 1))},
+	{header: false, timestamp: Timestamp(Datetime(now.year, 3, 1))},
+	{header: false, timestamp: Timestamp(Datetime(now.year, 4, 1))},
+	{header: false, timestamp: Timestamp(Datetime(now.year, 5, 1))},
+	{header: false, timestamp: Timestamp(Datetime(now.year, 6, 1))},
+	{header: false, timestamp: Timestamp(Datetime(now.year, 7, 1))},
+	{header: false, timestamp: Timestamp(Datetime(now.year, 8, 1))},
+	{header: false, timestamp: Timestamp(Datetime(now.year, 9, 1))},
+	{header: false, timestamp: Timestamp(Datetime(now.year, 10, 1))},
+	{header: false, timestamp: Timestamp(Datetime(now.year, 11, 1))},
+	{header: false, timestamp: Timestamp(Datetime(now.year, 12, 1))},
 };
 Window.show(Widget(-1, -1, centeredStyle)
 	.focus(months[indexOf(now.month)])

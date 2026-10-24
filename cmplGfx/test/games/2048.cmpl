@@ -88,7 +88,6 @@ void rotateGrid() {
 void mirrorGrid() {
 	for (int j = 0; j < gridSize; j += 1) {
 		for (int i = 0; i < gridSize / 2; i += 1) {
-//			int r = i + j * gridSize;
 			int k = (gridSize - 1) - i;
 			int x = grid[i][j];
 			grid[i][j] = grid[k][j];

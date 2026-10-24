@@ -1,12 +1,12 @@
 #!/usr/bin/env -S cmpl -run/g
 
-// test the emulated math trigonometry functions
-static struct Math {
+// test the software implementation of the math functions against the native implementation
+static struct Software {
 	static if (false) {
-//		inline "cmplStd/tmp/wip.math/math.fdlibm.cmpl"; // best
-//		inline "cmplStd/tmp/wip.math/math.cephes.cmpl"; // good
-//		inline "cmplStd/tmp/wip.math/math.watcom.cmpl"; // fast
-		inline "cmplStd/tmp/wip.math/math.plan9.cmpl";  // fast
+//		inline "wip/cmplStd/wip/lib.math/math.fdlibm.cmpl"; // best
+//		inline "wip/cmplStd/wip/lib.math/math.cephes.cmpl"; // good
+//		inline "wip/cmplStd/wip/lib.math/math.watcom.cmpl"; // fast
+		inline "wip/cmplStd/wip/lib.math/math.plan9.cmpl";  // fast
 	} else {
 		// test the implemented math power and trigonometry functions
 		struct System { struct Compiler { inline preferNativeCalls = false; } }
@@ -31,7 +31,7 @@ static struct Math {
 	}
 }
 
-debug(typename.lookup(Math.ln).file());
+debug(typename.lookup(Software.ln).file());
 struct Test {
 	static float64 initError = float64.exp2(-100);	// 52 bits of mantissa
 	static float64 values![] = {
@@ -157,30 +157,30 @@ for (int n = 0; n < tests.length; n += 1) {
 		for (int j = 0; j < Test.values.length; j += 1) {
 			float64 y = Test.values[j];
 			static if (struct(test.powErr) != null) {
-				Test.assertEq(float64.pow(x, y), Math.pow(x, y), &test.powErr, "pow(x, y)", x, y);
-//				Test.assertEq(float64.pow(y, x), Math.pow(y, x), &test.powErr, "pow(y, x)", y, x);
+				Test.assertEq(float64.pow(x, y), Software.pow(x, y), &test.powErr, "pow(x, y)", x, y);
+//				Test.assertEq(float64.pow(y, x), Software.pow(y, x), &test.powErr, "pow(y, x)", y, x);
 			}
 			static if (struct(test.atan2MaxErr) != null) {
-				Test.assertEq(float64.atan2(x, y), Math.atan2(x, y), &test.atan2MaxErr, "atan2(x, y)", x, y);
-				Test.assertEq(float64.atan2(y, x), Math.atan2(y, x), &test.atan2MaxErr, "atan2(y, x)", y, x);
+				Test.assertEq(float64.atan2(x, y), Software.atan2(x, y), &test.atan2MaxErr, "atan2(x, y)", x, y);
+				Test.assertEq(float64.atan2(y, x), Software.atan2(y, x), &test.atan2MaxErr, "atan2(y, x)", y, x);
 			}
 		}
 
-		static if (struct(test.lnErr) != null) { Test.assertEq(float64.ln(x), Math.ln(x), &test.lnErr, "log(x)", x); }
-		static if (struct(test.expErr) != null) { Test.assertEq(float64.exp(x), Math.exp(x), &test.expErr, "exp(x)", x); }
-		static if (struct(test.sqrtErr) != null) { Test.assertEq(float64.sqrt(x), Math.sqrt(x), &test.sqrtErr, "sqrt(x)", x); }
+		static if (struct(test.lnErr) != null) { Test.assertEq(float64.ln(x), Software.ln(x), &test.lnErr, "log(x)", x); }
+		static if (struct(test.expErr) != null) { Test.assertEq(float64.exp(x), Software.exp(x), &test.expErr, "exp(x)", x); }
+		static if (struct(test.sqrtErr) != null) { Test.assertEq(float64.sqrt(x), Software.sqrt(x), &test.sqrtErr, "sqrt(x)", x); }
 
-		static if (struct(test.sinMaxErr) != null) { Test.assertEq(float64.sin(x), Math.sin(x), &test.sinMaxErr, "sin(x)", x); }
-		static if (struct(test.sinhMaxErr) != null) { Test.assertEq(float64.sinh(x), Math.sinh(x), &test.sinhMaxErr, "sinh(x)", x); }
-		static if (struct(test.asinMaxErr) != null) { Test.assertEq(float64.asin(x), Math.asin(x), &test.asinMaxErr, "asin(x)", x); }
+		static if (struct(test.sinMaxErr) != null) { Test.assertEq(float64.sin(x), Software.sin(x), &test.sinMaxErr, "sin(x)", x); }
+		static if (struct(test.sinhMaxErr) != null) { Test.assertEq(float64.sinh(x), Software.sinh(x), &test.sinhMaxErr, "sinh(x)", x); }
+		static if (struct(test.asinMaxErr) != null) { Test.assertEq(float64.asin(x), Software.asin(x), &test.asinMaxErr, "asin(x)", x); }
 
-		static if (struct(test.cosMaxErr) != null) { Test.assertEq(float64.cos(x), Math.cos(x), &test.cosMaxErr, "cos(x)", x); }
-		static if (struct(test.coshMaxErr) != null) { Test.assertEq(float64.cosh(x), Math.cosh(x), &test.coshMaxErr, "cosh(x)", x); }
-		static if (struct(test.acosMaxErr) != null) { Test.assertEq(float64.acos(x), Math.acos(x), &test.acosMaxErr, "acos(x)", x); }
+		static if (struct(test.cosMaxErr) != null) { Test.assertEq(float64.cos(x), Software.cos(x), &test.cosMaxErr, "cos(x)", x); }
+		static if (struct(test.coshMaxErr) != null) { Test.assertEq(float64.cosh(x), Software.cosh(x), &test.coshMaxErr, "cosh(x)", x); }
+		static if (struct(test.acosMaxErr) != null) { Test.assertEq(float64.acos(x), Software.acos(x), &test.acosMaxErr, "acos(x)", x); }
 
-		static if (struct(test.tanMaxErr) != null) { Test.assertEq(float64.tan(x), Math.tan(x), &test.tanMaxErr, "tan(x)", x); }
-		static if (struct(test.tanhMaxErr) != null) { Test.assertEq(float64.tanh(x), Math.tanh(x), &test.tanhMaxErr, "tanh(x)", x); }
-		static if (struct(test.atanMaxErr) != null) { Test.assertEq(float64.atan(x), Math.atan(x), &test.atanMaxErr, "atan(x)", x); }
+		static if (struct(test.tanMaxErr) != null) { Test.assertEq(float64.tan(x), Software.tan(x), &test.tanMaxErr, "tan(x)", x); }
+		static if (struct(test.tanhMaxErr) != null) { Test.assertEq(float64.tanh(x), Software.tanh(x), &test.tanhMaxErr, "tanh(x)", x); }
+		static if (struct(test.atanMaxErr) != null) { Test.assertEq(float64.atan(x), Software.atan(x), &test.atanMaxErr, "atan(x)", x); }
 	}
 
 	debug("results", Test.normalize(&test));

@@ -54,12 +54,19 @@ void adjust(Rect rect&, int32 dx0, int32 dy0, int32 dx1, int32 dy1) {
 	rect.y1 += dy1;
 }
 
-/// Grows the given `rect` by `padding` on each side, a negative `padding` shrinks it.
+/// Grows the given `rect` by `padding` on each side, a negative value shrinks it.
 void padded(Rect rect&, int32 padding) {
 	rect.x0 -= padding;
 	rect.y0 -= padding;
 	rect.x1 += padding;
 	rect.y1 += padding;
+}
+/// Grows the given `rect` by `x` vertically, and by `y` horizontally, a negative value shrinks it.
+void padded(Rect rect&, int32 x, int32 y) {
+	rect.x0 -= x;
+	rect.y0 -= y;
+	rect.x1 += x;
+	rect.y1 += y;
 }
 
 /// Moves the given `rectangle` by `dx` and `dy`.

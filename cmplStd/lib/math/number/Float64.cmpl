@@ -237,8 +237,8 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 
 		if (abs(f) < smallestNormal) {
 			// normalize
-			f *= 1 << 52;
-			exp -= 52;
+			f *= 1U << 52;
+			exp = -52;
 		} else {
 			exp = 0;
 		}
@@ -279,7 +279,7 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 
 		if (abs(f) < smallestNormal) {
 			// normalize
-			f *= 1 << 52;
+			f *= 1U << 52;
 			exp -= 52;
 		}
 
@@ -298,7 +298,7 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 		if (exp < -1022) {
 			// denormal
 			exp += 53;
-			m = 1 / float64(1 << 53); // 2**-53
+			m = 1 / float64(1U << 53); // 2**-53
 		}
 		x &= ~(mask << shift);
 		x |= uint64(exp+bias) << shift;

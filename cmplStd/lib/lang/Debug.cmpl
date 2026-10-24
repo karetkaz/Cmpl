@@ -99,4 +99,10 @@ inline assertEq(int64 expected, int64 returned, char message[*], variant details
 inline assertEq(int64 expected, int64 returned) = assertEq(expected, returned, "assertion failed");
 
 /// abort execution if the returned value is not equal to the expected value
+inline assertEq(float64 expected, float64 returned, char message[*], variant details...) = expected == returned ? void(0) : NotEquals.abort(message, NotEquals(expected, returned, details));
+
+/// abort execution if the returned value is not equal to the expected value
+inline assertEq(float64 expected, float64 returned) = assertEq(expected, returned, "assertion failed");
+
+/// abort execution if the returned value is not equal to the expected value
 inline assertEq(bool expected, bool returned, char message[*], variant details...) = expected == returned ? void(0) : NotEquals.abort(message, NotEquals(expected, returned, details));

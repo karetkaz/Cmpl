@@ -134,6 +134,15 @@ GxImage sliceImage(GxImage recycle, GxImage parent, const GxRect roi) {
 		recycle->basePtr = clipRect(parent, &rect);
 		recycle->width = rect.x1 < rect.x0 ? 0 : rect.x1 - rect.x0;
 		recycle->height = rect.y1 < rect.y0 ? 0 : rect.y1 - rect.y0;
+		if ((flags & ImageType) == Image3d) {
+			if (recycle->basePtr != NULL && parent->tempPtr != NULL) {
+				// z-buffer has the same element size as the color buffer
+				size_t zOffset = recycle->basePtr - parent->basePtr;
+				recycle->tempPtr = parent->tempPtr + zOffset;
+			} else {
+				recycle->tempPtr = NULL;
+			}
+		}
 	}
 	return recycle;
 }

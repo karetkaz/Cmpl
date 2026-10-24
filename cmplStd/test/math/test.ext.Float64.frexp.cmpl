@@ -1,0 +1,98 @@
+// test the software implementation of frexp and ldexp against the native implementation
+static struct Software {
+	struct System { struct Compiler { inline preferNativeCalls = false; } }
+	inline "cmplStd/lib/math/number/Float64.cmpl";
+}
+
+inline isNan(float64 x) = x != x;
+inline sameValue(float64 a, float64 b) = a == b || isNan(a) && isNan(b);
+
+// smallest and largest subnormal, smallest normal and largest finite values
+static float64 minSubnormal = Float64.fromBits(0x0000000000000001U);
+static float64 maxSubnormal = Float64.fromBits(0x000fffffffffffffU);
+static float64 minNormal = Float64.fromBits(0x0010000000000000U);
+static float64 maxNormal = Float64.fromBits(0x7fefffffffffffffU);
+
+void testFrexp(float64 x, float64 frac, int32 exp) {
+	// preset the output with garbage, frexp must overwrite it
+	int32 resExp = 1000;
+	float64 resFrac = Software.Float64.frexp(x, &resExp);
+	assert(sameValue(frac, resFrac) && exp == resExp, "frexp(x) failed", x, resFrac, resExp);
+
+	int32 natExp = 1000;
+	float64 natFrac = float64.frexp(x, &natExp);
+	assert(sameValue(natFrac, resFrac) && natExp == resExp, "frexp(x) differs from native", x, resFrac, resExp);
+
+	// ldexp is the inverse of frexp
+	float64 back = Software.Float64.ldexp(resFrac, resExp);
+	assert(sameValue(x, back), "ldexp(frexp(x)) != x", x, back);
+}
+
+void testLdexp(float64 frac, int32 exp, float64 expected) {
+	float64 result = Software.Float64.ldexp(frac, exp);
+	assert(sameValue(expected, result), "ldexp(frac, exp) failed", frac, exp, result);
+
+	float64 native = float64.ldexp(frac, exp);
+	assert(sameValue(native, result), "ldexp(frac, exp) differs from native", frac, exp, result);
+}
+
+// special cases: zero, infinity, undefined
+testFrexp(+0., +0., 0);
+testFrexp(-0., -0., 0);
+testFrexp(+Float64.inf, +Float64.inf, 0);
+testFrexp(-Float64.inf, -Float64.inf, 0);
+testFrexp(Float64.nan, Float64.nan, 0);
+
+// normal values
+testFrexp(1, .5, 1);
+testFrexp(-1, -.5, 1);
+testFrexp(.5, .5, 0);
+testFrexp(3, .75, 2);
+testFrexp(-7.5, -.9375, 3);
+testFrexp(1024, .5, 11);
+testFrexp(.1, .8, -3);
+testFrexp(minNormal, .5, -1021);
+testFrexp(maxNormal, 1 - Float64.ulp(1) / 2, 1024);
+
+// subnormal values
+testFrexp(minSubnormal, .5, -1073);
+testFrexp(-minSubnormal, -.5, -1073);
+testFrexp(2 * minSubnormal, .5, -1072);
+testFrexp(maxSubnormal, 1 - Float64.ulp(1), -1022);
+testFrexp(minNormal / 1024, .5, -1031);
+
+// special cases: zero, infinity, undefined
+testLdexp(+0., 10, +0.);
+testLdexp(-0., 10, -0.);
+testLdexp(+Float64.inf, -10, +Float64.inf);
+testLdexp(-Float64.inf, 10, -Float64.inf);
+testLdexp(Float64.nan, 10, Float64.nan);
+
+// normal results
+testLdexp(.5, 1, 1);
+testLdexp(-.75, 2, -3);
+testLdexp(1, -1022, minNormal);
+testLdexp(.5, 1024, Float64.fromBits(0x7fe0000000000000U));
+testLdexp(1 - Float64.ulp(1) / 2, 1024, maxNormal);
+testLdexp(minSubnormal, 1074, 1);
+
+// subnormal results
+testLdexp(.5, -1073, minSubnormal);
+testLdexp(-.5, -1073, -minSubnormal);
+testLdexp(1, -1030, minNormal / 256);
+testLdexp(maxSubnormal, 0, maxSubnormal);
+
+// overflow and underflow
+testLdexp(1, 1024, +Float64.inf);
+testLdexp(-1, 1024, -Float64.inf);
+testLdexp(.5, -1075, 0);
+testLdexp(-.5, -1075, -0.);
+
+// every exponent of the range, with all the mantissa bits set
+for (int32 e = -1080; e <= 1030; e += 1) {
+	float64 x = float64.ldexp(1 - Float64.ulp(1) / 2, e);
+	testLdexp(1 - Float64.ulp(1) / 2, e, x);
+	int32 exp = 0;
+	float64 frac = float64.frexp(x, &exp);
+	testFrexp(x, frac, exp);
+}

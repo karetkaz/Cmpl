@@ -490,6 +490,13 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 			spreadCopy = spread;
 		}
 	}
+	else if (initializer->stmt.stmt == NULL && variable->type != NULL && isFixedSizeArray(variable->type)
+			&& variable->type->type != NULL && isDefaultInitializable(ctx, variable->type->type)) {
+		// `{}` on a fixed size array: fill every element with the default value, same as `{...{}}`
+		spread = spreadFill = newAstn(ctx, STMT_beg);
+		spread->file = initializer->file;
+		spread->line = initializer->line;
+	}
 
 	// primitive initialized with a single value: `float64 x = {3.14};`
 	if (initializer->stmt.stmt != NULL && initializer->stmt.stmt->kind != INIT_set
