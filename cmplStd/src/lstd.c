@@ -328,6 +328,10 @@ static vmError sysMemFill(nfcContext ctx) {
 	void *dst = rt->api.nextArg(&al)->ref;
 	int value = rt->api.nextArg(&al)->i32;
 	size_t size = rt->api.nextArg(&al)->i64;
+	if (size > 0 && vmOffset(rt, dst) < rt->vm.ro) {
+		// the destination is in the read only memory
+		return illegalMemoryAccess;
+	}
 	void *res = memset(dst, value, size);
 	retRef(ctx, vmOffset(ctx->rt, res));
 	return noError;
@@ -339,6 +343,10 @@ static vmError sysMemCopy(nfcContext ctx) {
 	void *dst = rt->api.nextArg(&al)->ref;
 	void *src = rt->api.nextArg(&al)->ref;
 	size_t size = rt->api.nextArg(&al)->i64;
+	if (size > 0 && vmOffset(rt, dst) < rt->vm.ro) {
+		// the destination is in the read only memory
+		return illegalMemoryAccess;
+	}
 	void *res = memcpy(dst, src, size);
 	retRef(ctx, vmOffset(ctx->rt, res));
 	return noError;
@@ -350,6 +358,10 @@ static vmError sysMemSwap(nfcContext ctx) {
 	void *dst = rt->api.nextArg(&al)->ref;
 	void *src = rt->api.nextArg(&al)->ref;
 	size_t size = rt->api.nextArg(&al)->i64;
+	if (size > 0 && (vmOffset(rt, dst) < rt->vm.ro || vmOffset(rt, src) < rt->vm.ro)) {
+		// one of the values is in the read only memory
+		return illegalMemoryAccess;
+	}
 	memSwap(dst, src, size);
 	retRef(ctx, vmOffset(ctx->rt, dst));
 	return noError;
@@ -361,6 +373,10 @@ static vmError sysMemMove(nfcContext ctx) {
 	void *dst = rt->api.nextArg(&al)->ref;
 	void *src = rt->api.nextArg(&al)->ref;
 	size_t size = rt->api.nextArg(&al)->i64;
+	if (size > 0 && vmOffset(rt, dst) < rt->vm.ro) {
+		// the destination is in the read only memory
+		return illegalMemoryAccess;
+	}
 	void *res = memmove(dst, src, size);
 	retRef(ctx, vmOffset(ctx->rt, res));
 	return noError;

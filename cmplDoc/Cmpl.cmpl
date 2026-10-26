@@ -75,6 +75,9 @@ The documented public symbols of the standard library and of the loaded extensio
 */
 inline "*library";
 
+/** # Virtual machine
+The virtual machine is a very simple stack based one, with a minimal set of registers.
+*/
 inline "./vm.overview.cmpl";
 inline "./vm.instruction.sys.cmpl";
 inline "./vm.instruction.stk.cmpl";

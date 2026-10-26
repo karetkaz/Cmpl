@@ -30,30 +30,48 @@ inline assert(bool condition, variant details...) = void(condition ? void(0) : r
 
 /// small timer to measure elapsed time
 struct DebugTimer {
-	int64 start;
-	int64 last;
+	float64 clock();
+	float64 start;
+	float64 last;
 
-	/// create a new timer and start it
+	/// create a `System.millis()` based timer and start it
 	static DebugTimer start() {
-		int64 now = System.millis();
+		static float64 time() {
+			return System.millis() / 1000.;
+		}
+		float64 now = time();
 		return {
+			clock: time,
 			start: now,
 			last: now,
 		};
 	}
 
-	static int64 end(DebugTimer timer!) {
-		int64 now = System.millis();
+	/// create a `System.clock()` based timer and start it
+	static DebugTimer clock() {
+		static float64 time() {
+			return System.clock() / float64(System.clock.perSec);
+		}
+		float64 now = time();
+		return {
+			clock: time,
+			start: now,
+			last: now,
+		};
+	}
+
+	static float64 end(DebugTimer timer!) {
+		float64 now = timer.clock();
 		return now - timer.start;
 	}
-	static int64 lap(DebugTimer timer&) {
-		int64 now = System.millis();
-		int64 last = timer.last;
+	static float64 lap(DebugTimer timer&) {
+		float64 now = timer.clock();
+		float64 last = timer.last;
 		timer.last = now;
 		return now - last;
 	}
 
-	inline print(char message[*], int64 time!) = debug(message, time);
+	inline print(char message[*], float64 time!) = debug(message, time);
 
 	/// log time spent since start
 	inline end(DebugTimer timer&, char message[*]) = print(message, end(timer));

@@ -1,7 +1,4 @@
-/** # Virtual machine
-The virtual machine is a very simple stack based one, with a minimal set of registers.
-
-## Memory layout
+/** ## Memory layout
 The memory is organized in 4 segments:
 
 - meta\[r--]:

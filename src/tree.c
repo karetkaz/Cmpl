@@ -865,6 +865,53 @@ int isTypeExpr(astn ast) {
 	return 0;
 }
 
+/// Check if the expression is (a member of) the value of an enumeration: `Enum.value.member`
+static int isEnumValueAst(astn ast) {
+	while (ast != NULL) {
+		if (ast->type != NULL && isEnumType(ast->type)) {
+			return 1;
+		}
+		switch (ast->kind) {
+			default:
+				return 0;
+
+			case OPER_fnc:
+				if (ast->op.lhso != NULL) {
+					return 0;
+				}
+				ast = ast->op.rhso;
+				break;
+
+			case OPER_dot:
+				// static member: `Type.value`, instance member: `value.member`
+				ast = isTypeExpr(ast->op.lhso) ? ast->op.rhso : ast->op.lhso;
+				break;
+
+			case OPER_idx:
+				ast = ast->op.lhso;
+				break;
+
+			case TOKEN_var: {
+				symn link = ast->id.link;
+				if (link == NULL) {
+					return 0;
+				}
+				if (isEnumTable(link)) {
+					// table of an anonymous enumeration: `enum: Record { Value: {...} }`
+					return 1;
+				}
+				if (!isInline(link) || isInvokable(link) || link->init == NULL) {
+					return 0;
+				}
+				// values of an anonymous enumeration are inline references to the table
+				ast = link->init;
+				break;
+			}
+		}
+	}
+	return 0;
+}
+
 static int isMutableAst(astn ast, int varOnly) {
 	if (ast == NULL) {
 		return 0;
@@ -878,6 +925,10 @@ static int isMutableAst(astn ast, int varOnly) {
 			return isMutableAst(ast->op.lhso, 0);
 
 		case OPER_dot:
+			if (isEnumValueAst(ast->op.lhso)) {
+				// values of an enumeration are constants
+				return 0;
+			}
 			return isMutableAst(ast->op.rhso, 0) || isMutableAst(ast->op.lhso, 1);
 
 		case TOKEN_var:

@@ -13,9 +13,7 @@ enum Month: int8 {
 	November,
 	December,
 }
-/// FIXME: implement enum indexing
-Month Month(int32 index) { return inline(index + Month.January); }
-/// FIXME: implement enum indexing
+/// Zero based index of the month: 0 is January, 1 is February, ...
 inline indexOf(Month value) = (value - Month.January);
 
 /// Day of week, Monday is 1, Tuesday is 2, ...
@@ -28,9 +26,7 @@ enum Weekday: int8 {
 	Saturday,
 	Sunday,
 }
-/// FIXME: implement enum indexing
-Weekday Weekday(int32 index) { return inline(index + Weekday.Monday); }
-/// FIXME: implement enum indexing
+/// Zero based index of the day of week: 0 is Monday, 1 is Tuesday, ...
 inline indexOf(Weekday value) = (value - Weekday.Monday);
 
 /// Type of the calendar
@@ -134,7 +130,7 @@ struct Datetime {
 
 		return {
 			year: year,
-			month: Month(month % 12),
+			month: Month[month % 12],
 			day: cal.day,
 			hour: cal.hour,
 			minute: cal.minute,
@@ -281,7 +277,7 @@ Datetime Datetime(Timestamp timestamp, Calendar calendar, Timezone timezone) {
 	return {
 		// date
 		year: year,
-		month: Month(m - 1),
+		month: Month[m - 1],
 		day: n - DaysToMonth[m - 1] + 1,
 
 		// time
@@ -295,7 +291,7 @@ Datetime Datetime(Timestamp timestamp, Calendar calendar, Timezone timezone) {
 
 		// extra
 		dayOfYear: dayOfYear,
-		dayOfWeek: Weekday(dayOfWeek),
+		dayOfWeek: Weekday[dayOfWeek],
 		isoWeek: isoWeek,
 		isoYear: isoYear,
 		leapYear: DaysToMonth == Datetime.DaysToMonth366,
@@ -312,7 +308,7 @@ inline Datetime(Timestamp timestamp, Timezone timezone) = Datetime(timestamp, Ca
 Datetime Datetime(int32 year, int32 month, int32 day, int32 hour, int32 minute, int32 second, int32 millis, Timezone zone) {
 	return {
 		year: year,
-		month: Month(month - 1),
+		month: Month[month - 1],
 		day: day,
 		hour: hour,
 		minute: minute,

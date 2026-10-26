@@ -1,48 +1,46 @@
-/// Easing functions map an input of [0, 1) usually to [0, 1) with an acceleration
 // see: https://easings.net
-// todo: enum Easing: float64(float64 t) { ... }
-static struct Easing {
-	/// Linear easing: returns `t` unchanged
+static struct EasingFunction {
+	// Linear easing: returns `t` unchanged
 	float64 linear(float64 t) {
 		return t;
 	}
 
-	/// Quadratic easing: `t^2`
+	// Quadratic easing: `t^2`
 	float64 quad(float64 t) {
 		return t * t;
 	}
 
-	/// Cubic easing: `t^3`
+	// Cubic easing: `t^3`
 	float64 cubic(float64 t) {
 		return t * t * t;
 	}
 
-	/// Quartic easing: `t^4`
+	// Quartic easing: `t^4`
 	float64 quart(float64 t) {
 		return t * t * t * t;
 	}
 
-	/// Quintic easing: `t^5`
+	// Quintic easing: `t^5`
 	float64 quint(float64 t) {
 		return t * t * t * t * t;
 	}
 
-	/// Exponential easing: `2^(10 * (t - 1))`
+	// Exponential easing: `2^(10 * (t - 1))`
 	float64 expo(float64 t) {
 		return t == 0 ? 0 : Float64.pow(2., 10 * (t - 1));
 	}
 
-	/// Sinusoidal easing: `1 - cos(t * pi / 2)`
+	// Sinusoidal easing: `1 - cos(t * pi / 2)`
 	float64 sine(float64 t) {
 		return -Float64.cos(t * Float64.pi / 2) + 1;
 	}
 
-	/// Circular easing: `1 - sqrt(1 - t^2)`
+	// Circular easing: `1 - sqrt(1 - t^2)`
 	float64 circle(float64 t) {
 		return -(Float64.sqrt(1 - t * t) - 1);
 	}
 
-	/// Elastic easing: an exponentially growing sine wave, overshooting like a spring
+	// Elastic easing: an exponentially growing sine wave, overshooting like a spring
 	float64 elastic(float64 t) {
 		if (t == 0.0 || t == 1.0) {
 			return t;
@@ -51,13 +49,13 @@ static struct Easing {
 		return - Float64.pow(2.0, 10.0 * t) * Float64.sin((t - 0.3 / 4.0) * (2.0 * Float64.pi) / 0.3) ;
 	}
 
-	/// Back easing: pulls back slightly before moving forward
+	// Back easing: pulls back slightly before moving forward
 	float64 back(float64 t) {
 		inline s = 1.70158;
 		return t * t * ((s + 1) * t - s);
 	}
 
-	/// Bounce easing: bounces like a ball dropped to the ground
+	// Bounce easing: bounces like a ball dropped to the ground
 	float64 bounce(float64 t) {
 		static float64 Helper(float64 t, float64 c, float64 a) {
 			if (t == 1) {
@@ -82,36 +80,51 @@ static struct Easing {
 	}
 }
 
+/** Easing functions map an input of [0, 1) usually to [0, 1) with an acceleration
+- `linear`: returns `t` unchanged
+- `quad`: quadratic easing `t^2`
+- `cubic`: cubic easing `t^3`
+- `quart`: quartic easing `t^4`
+- `quint`: quintic easing `t^5`
+- `expo`: exponential easing `2^(10 * (t - 1))`
+- `sine`: sinusoidal easing `1 - cos(t * pi / 2)`
+- `circle`: circular easing `1 - sqrt(1 - t^2)`
+- `elastic`: an exponentially growing sine wave, overshooting like a spring
+- `back`: pulls back slightly before moving forward
+- `bounce`: bounces like a ball dropped to the ground
+*/
+enum Easing: float64(float64 t) {
+	linear: EasingFunction.linear,
+	quad: EasingFunction.quad,
+	cubic: EasingFunction.cubic,
+	quart: EasingFunction.quart,
+	quint: EasingFunction.quint,
+	expo: EasingFunction.expo,
+	sine: EasingFunction.sine,
+	circle: EasingFunction.circle,
+	elastic: EasingFunction.elastic,
+	back: EasingFunction.back,
+	bounce: EasingFunction.bounce
+}
+
 /// ease in, ex: Easing.elastic.in(t)
-float64 in(float64 ease(float64 ratio), float64 ratio) {
-	if (ease == null) {
-		return ratio;
-	}
+float64 in(Easing ease, float64 ratio) {
 	return ease(ratio);
 }
 
 /// ease out, ex: Easing.elastic.out(t)
-float64 out(float64 ease(float64 ratio), float64 ratio) {
-	if (ease == null) {
-		return ratio;
-	}
+float64 out(Easing ease, float64 ratio) {
 	return 1 - ease(1 - ratio);
 }
 
 /// ease in and out, ex: Easing.elastic.inOut(t)
-float64 inOut(float64 ease(float64 ratio), float64 ratio) {
-	if (ease == null) {
-		return ratio;
-	}
+float64 inOut(Easing ease, float64 ratio) {
 	ratio *= 2;
 	return (ratio < 1) ? .5 * ease(ratio) : .5 * ease.out(ratio - 1) + .5;
 }
 
 /// ease out and in, ex: Easing.elastic.outIn(t)
-float64 outIn(float64 ease(float64 ratio), float64 ratio) {
-	if (ease == null) {
-		return ratio;
-	}
+float64 outIn(Easing ease, float64 ratio) {
 	ratio *= 2;
 	return (ratio < 1) ? .5 * ease.out(ratio) : .5 * ease(ratio - 1) + .5;
 }

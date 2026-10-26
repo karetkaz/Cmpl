@@ -40,6 +40,7 @@ const char *const type_name_var = "variant";
 const char *const type_name_obj = "object";
 const char *const type_name_str = ".cstr";
 
+const char *const enum_tag_values = ".values";
 const char *const var_name_str = "null";
 
 const char *const pluginLibImport = "cmplUnit";
@@ -178,6 +179,7 @@ static vmError variantHelpers(nfcContext ctx) {
 }
 
 static const char *const object_create = "pointer create(typename type)";
+static const char *const object_init = "pointer init(typename type, pointer memory)";
 static const char *const object_destroy = "void destroy(object this)";
 static const char *const object_cast = "pointer as(object this, typename type)";
 static const char *const object_type = "typename type(object this)";
@@ -201,8 +203,34 @@ static vmError objectHelpers(nfcContext ctx) {
 		return noError;
 	}
 
+	if (ctx->proto == object_init) {
+		size_t offs = argRef(ctx, 1 * vm_ref_size);
+		size_t memory = argRef(ctx, 0 * vm_ref_size);
+		symn sym = rtLookup(rt, offs, KIND_typ);
+		if (sym == NULL || sym->offs != offs || !isObjectType(sym)) {
+			// invalid type to instantiate
+			return nativeCallError;
+		}
+		if (memory < rt->vm.ro) {
+			// the instance can not be created in the read only memory
+			return illegalMemoryAccess;
+		}
+		// same as create, except the memory is allocated by the caller
+		void *obj = vmPointer(rt, memory);
+		memset(obj, 0, sym->size);
+		// persist type of object
+		*(vmOffs*)obj = vmOffset(rt, sym);
+		retRef(ctx, memory);
+		return noError;
+	}
+
 	if (ctx->proto == object_destroy) {
-		void *obj = vmPointer(rt, argRef(ctx, 0));
+		size_t offs = argRef(ctx, 0);
+		if (offs != 0 && offs < rt->vm.ro) {
+			// values of an enumeration can not be destroyed
+			return illegalMemoryAccess;
+		}
+		void *obj = vmPointer(rt, offs);
 		rt->api.alloc(ctx, obj, 0);
 		return noError;
 	}
@@ -295,6 +323,59 @@ static vmError sysRaise(nfcContext ctx) {
 	}
 
 	return noError;
+}
+
+int isEnumTable(symn sym) {
+	if (sym == NULL || sym->name == NULL || !isVariable(sym) || !isStatic(sym)) {
+		return 0;
+	}
+	return strcmp(sym->name, enum_tag_values) == 0;
+}
+
+static const char *const enm_lookup = "pointer enumLookup(typename type, char name[], bool required)";
+static vmError enumLookup(nfcContext ctx) {
+	rtContext rt = ctx->rt;
+	struct nfcArgs al = rt->api.nfcArgs(ctx);
+	symn type = rt->api.nextArg(&al)->ref;
+	struct nfcArgArr name = rt->api.nextArg(&al)->arr;
+	int required = rt->api.nextArg(&al)->i32 != 0;
+
+	// fields are in declaration order: `.values`, `length`, then the members, the i-th member is `.values[i]`
+	symn values = NULL;
+	size_t index = 0;
+	for (symn field = type != NULL ? type->fields : NULL; field != NULL; field = field->next) {
+		if (field->name == NULL) {
+			continue;
+		}
+		if (isEnumTable(field)) {
+			values = field;
+			continue;
+		}
+		if ((field->kind & MASK_kind) != KIND_def || field->doc == type_doc_builtin) {
+			// not a member of the enumeration
+			continue;
+		}
+		// the name may be a slice without zero terminator
+		if (values != NULL && strncmp(field->name, name.ref, name.length) == 0 && field->name[name.length] == 0) {
+			symn element = values->type->type;
+			size_t size = isFixedSizeArray(element) ? element->size : refSize(element);
+			char *value = (char *) vmPointer(rt, values->offs) + index * size;
+			if (element->params != NULL || isObjectType(element)) {
+				// the value of a function or object enumeration is the reference stored in the table
+				retRef(ctx, *(vmOffs *) value);
+				return noError;
+			}
+			retRef(ctx, vmOffset(rt, value));
+			return noError;
+		}
+		index += 1;
+	}
+
+	if (!required) {
+		retRef(ctx, 0);
+		return noError;
+	}
+	return illegalArrayAccess;
 }
 
 // int recover(variant outError, pointer args, void action(pointer args));
@@ -724,6 +805,18 @@ static int install_base(ccContext ctx, ccConfig config, vmError onHalt(nfcContex
 		}
 	}
 
+	// lookup the value of an enumeration by name: `Enum[name]`
+	if (ctx->type_rec != NULL && ctx->type_str != NULL) {
+		ctx->libc_enm = ccAddCall(ctx, enumLookup, enm_lookup);
+		if (ctx->libc_enm == NULL) {
+			error = 2;
+		}
+		else {
+			// hidden from user code, used only by the compiler
+			ctx->libc_enm->name = ccUniqueStr(ctx, ".enumLookup", -1, -1);
+		}
+	}
+
 	// 4 reflection
 	if (ctx->type_rec != NULL && ctx->type_var != NULL) {
 		enter(ctx, NULL, ctx->type_var);
@@ -805,6 +898,7 @@ static int install_base(ccContext ctx, ccConfig config, vmError onHalt(nfcContex
 
 		if ((config & installLibs) != 0) {
 			error = error || !(ctx->libc_new = ccAddCall(ctx, objectHelpers, object_create));
+			error = error || !(ctx->libc_ini = ccAddCall(ctx, objectHelpers, object_init));
 			error = error || !ccAddCall(ctx, objectHelpers, object_destroy);
 			error = error || !ccAddCall(ctx, objectHelpers, object_cast);
 			error = error || !ccAddCall(ctx, objectHelpers, object_type);

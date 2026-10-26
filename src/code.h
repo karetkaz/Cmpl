@@ -149,6 +149,16 @@ size_t vmInit(rtContext ctx, vmError onHalt(nfcContext));
 vmError execute(rtContext ctx, const void *extra);
 
 /**
+ * Execute at compile time the bytecode generated from the given offset, ending with a halt.
+ *
+ * @param ctx Runtime context.
+ * @param offs Offset of the first instruction to be executed.
+ * @return Error code of execution or noError on success.
+ * @note The heap and the stack used by the execution are discarded.
+ */
+vmError evaluate(rtContext ctx, size_t offs);
+
+/**
  * Invoke a function inside the vm.
  *
  * @param ctx Execution context.

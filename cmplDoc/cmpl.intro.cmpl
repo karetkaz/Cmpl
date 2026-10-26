@@ -20,9 +20,10 @@
 ### Enumerations are enumerations:
 - [x] Enumeration values are named constants of a given base type (number, object, function, ...).
 - [x] Enumeration type variables can be assigned only with values from the enumeration.
-- [ ] Enumeration type is an object: `int field = EnumName.field;`.
-- [ ] Enumeration type is an array: `int array[] = EnumName;` or `int field = EnumName[0];`.
-- [ ] Enumeration type is a dictionary: `int array[string] = EnumName;` or `int field = EnumName["field"];`.
+- [x] Enumeration type is an object: `int field = EnumName.field;`.
+- [x] Enumeration type is an array: `int array[] = EnumName;` or `int field = EnumName[0];`.
+- [x] Enumeration type is a dictionary: `int field = EnumName["field"];`.
+- [ ] Enumeration type is an associative array: `int array[string] = EnumName;`.
 
 ### Expressions can be aliased with the `inline` keyword.
 - [x] aliasing a type: `inline double = float64;`

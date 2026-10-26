@@ -47,8 +47,8 @@ size_t emitOpc(rtContext ctx, vmOpcode opc, vmValue arg) {
 				break;
 
 			default: // we have src on the stack
-				// push dst
-				if (!emitInt(ctx, opc_ldsp, 4 - arg.i32)) {
+				// push dst, the stack remains aligned for packed records: `struct rgb: 1 { uint8 r, g, b; }`
+				if (!emitInt(ctx, opc_ldsp, 4 - (int32_t) padOffset(arg.i32, vm_stk_align))) {
 					dbgTrace(ERR_INTERNAL_ERROR);
 					return 0;
 				}
@@ -58,12 +58,18 @@ size_t emitOpc(rtContext ctx, vmOpcode opc, vmValue arg) {
 					return 0;
 				}
 				// create n bytes on stack
+				arg.i64 = padOffset(arg.i32, vm_stk_align);
 				opc = opc_spc;
 				break;
 		}
 	}
 	else if (opc == opc_sti) {
 		dieif (arg.i32 != arg.i64, ERR_INTERNAL_ERROR);
+		vmInstruction prev = lastIp(ctx);
+		if (prev->opc == opc_lref && prev->arg.u32 < ctx->vm.ro) {
+			error(ctx, NULL, 0, ERR_INVALID_CONST_STORE, (int) prev->arg.u32);
+			return 0;
+		}
 		switch (arg.i32) {
 			case 1:
 				opc = opc_sti1;
@@ -97,6 +103,8 @@ size_t emitOpc(rtContext ctx, vmOpcode opc, vmValue arg) {
 					return 0;
 				}
 				ip = lastIp(ctx);
+				// remove n bytes from stack, the stack remains aligned for packed records
+				arg.i64 = padOffset(arg.i32, vm_stk_align);
 				if (ip->opc == opc_ldsp) {
 					//~ if we copy from the stack to the stack
 					//~ do not remove more elements than we copy
@@ -104,7 +112,6 @@ size_t emitOpc(rtContext ctx, vmOpcode opc, vmValue arg) {
 						arg.i64 = ip->rel;
 					}
 				}
-				// remove n bytes from stack
 				arg.i64 = -arg.i64;
 				opc = opc_spc;
 				break;

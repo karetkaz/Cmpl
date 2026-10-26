@@ -24,9 +24,10 @@ Syntax is similar to c / js influenced by:
 ### Enumerations are enumerations:
 - [x] Enumeration values are named constants of a given base type (number, object, function, ...).
 - [x] Enumeration type variables can be assigned only with values from the enumeration.
-- [ ] Enumeration type is an object: `int field = EnumName.field;`.
-- [ ] Enumeration type is an array: `int array[] = EnumName;` or `int field = EnumName[0];`.
-- [ ] Enumeration type is a dictionary: `int array[string] = EnumName;` or `int field = EnumName["field"];`.
+- [x] Enumeration type is an object: `int field = EnumName.field;`.
+- [x] Enumeration type is an array: `int array[] = EnumName;` or `int field = EnumName[0];`.
+- [x] Enumeration type is a dictionary: `int field = EnumName["field"];`.
+- [ ] Enumeration type is an associative array: `int array[string] = EnumName;`.
 
 ### Expressions can be aliased with the `inline` keyword.
 - [x] aliasing a type: `inline double = float64;`
@@ -1167,9 +1168,48 @@ An enumeration declares a list of named constants, all of a given type.
 - A value without an initializer is numbered automatically: the first value is 0,
   every other value is the previous integer value plus one.
 
+### Enumeration as an array
+The values of a named enumeration are also stored in a static table, in the order of the declaration.
+- `Enum.length` is the count of the values.
+- `Enum[i]` is the value at position `i`, `Enum[start ... end]` is a slice of the values.
+- `Base values[] = Enum;` is a slice with all the values.
+
+### Enumeration as a dictionary
+The values of a named enumeration can be looked up by name: `Enum["name"]`.
+- A constant name is resolved at compile time, an unknown name is a compilation error.
+- A name computed at runtime is searched among the names of the values,
+  an unknown name aborts the execution with an array index out of bounds error: `Enum value = Enum[name];`.
+- An optional target receives `null` instead of aborting: `Enum value? = Enum[name];`,
+  to check if the name exists use a declaration in the condition: `if (Enum value? = Enum[name]) { ... }`.
+
+### Record enumeration
+The base type of an enumeration can be a record; each value is initialized with a literal of the record.
+- The variables of the enumeration are references to the elements of the static table.
+- The members of the record are accessible through the value, but can not be modified: `Enum.value.member`.
+- The values are stored in read only memory: modifying one through a slice of the values,
+  or through a pointer aborts the execution with an invalid memory access error.
+- Values are compared by reference: two values with the same content are still different values.
+- A value can be assigned to a variable of the record type, making a copy of it.
+
+### Object enumeration
+The base type of an enumeration can be a type extending `object`; each value is initialized with a literal
+of the base type, or of a type extending it: `Box: DeclEnumBox { ... }`.
+- The values are regular objects, containing the reference to their type, except that they are
+  allocated statically in read only memory, not on the heap, so they can not be modified or destroyed.
+- The static table and the variables of the enumeration contain references to the instances.
+- A value can be assigned to a variable of the base type; it is still the same read only instance.
+
+### Function enumeration
+The base type of an enumeration can be a function signature: `enum Easing: float64(float64 t) { ... }`;
+each value is initialized with a function matching the signature.
+- The values and the variables of the enumeration can be invoked: `Easing.quad(t)`, `ease(t)`.
+- A value can be assigned to a function reference with the same signature: `float64 fn(float64 t) = Easing.quad;`.
+
 ### Anonymous enumeration
 An anonymous enumeration does not create an enumeration type; it exposes its values directly
 to the declaring scope.
+- Declared inside a record, the values can be instances of the record itself: `Color.Red`.
+- The values of a record base type are constants, they can be copied, but not modified.
 
 **Example**
 
@@ -1227,6 +1267,83 @@ enum DeclEnumConstant: float64 {
 float64 declEnumPi = DeclEnumConstant.Pi;
 assert(declEnumPi > 3.14 && declEnumPi < 3.15);
 
+// an enumeration is an array of its values
+assertEq(3, DeclEnumStatus.length);
+DeclEnumStatus declEnumFirst = DeclEnumStatus[0];
+assert(declEnumFirst == DeclEnumStatus.Ok);
+int32 declEnumGoneIndex = -1;
+for (int i = 0; i < DeclEnumStatus.length; i += 1) {
+	if (DeclEnumStatus[i] == DeclEnumStatus.Gone) {
+		declEnumGoneIndex = i;
+	}
+}
+assertEq(2, declEnumGoneIndex);
+int32 declEnumValues[] = DeclEnumStatus;
+assertEq(404, declEnumValues[1]);
+
+// an enumeration is a dictionary of its values
+DeclEnumStatus declEnumByName = DeclEnumStatus["NotFound"];   // resolved at compile time
+assert(declEnumByName == DeclEnumStatus.NotFound);
+// DeclEnumStatus declEnumBadName = DeclEnumStatus["Moved"]; // error: `Moved` is not a value of `DeclEnumStatus`
+
+char declEnumGoneName[] = "Gone";
+DeclEnumStatus declEnumByRuntimeName = DeclEnumStatus[declEnumGoneName];   // aborts if not found
+assertEq(405, declEnumByRuntimeName);
+
+char declEnumMovedName[] = "Moved";
+DeclEnumStatus declEnumMaybe? = DeclEnumStatus[declEnumMovedName];   // null if not found
+assert(declEnumMaybe == null);
+
+int32 declEnumNameFound = 0;
+if (DeclEnumStatus declEnumFound? = DeclEnumStatus[declEnumGoneName]) {
+	declEnumNameFound = declEnumFound;
+}
+assertEq(405, declEnumNameFound);
+
+// the base type can be a record, the values are references to constant records
+struct DeclEnumOpInfo {
+	int32 precedence;
+	char text![];
+}
+enum DeclEnumOp: DeclEnumOpInfo {
+	Add: { precedence: 12, text: "+" },
+	Mul: { precedence: 13, text: "*" },
+	Pos: { precedence: 14, text: "+" },
+}
+DeclEnumOp declEnumOp = DeclEnumOp.Mul;
+assertEq(13, declEnumOp.precedence);
+assert(declEnumOp == DeclEnumOp[1]);
+assert(DeclEnumOp.Add != DeclEnumOp.Pos);   // same text, different values
+// declEnumOp.precedence = 3;               // error: values of an enumeration are constants
+// DeclEnumOp.Add.precedence = 0;          // error: values of an enumeration are constants
+// DeclEnumOp["Add"].precedence = 0;       // error: values of an enumeration are constants
+// DeclEnumOp[0].precedence = 0;           // error: values of an enumeration are constants
+
+// the values are stored in read only memory, writing them through a slice aborts the execution
+DeclEnumOpInfo declEnumOps[] = DeclEnumOp;
+assertEq(14, declEnumOps[2].precedence);
+// declEnumOps[0].precedence = 0;          // runtime error: invalid memory access
+
+DeclEnumOpInfo declEnumOpCopy = DeclEnumOp.Add;
+assertEq(12, declEnumOpCopy.precedence);
+
+// the base type can be a function signature, the values are functions
+float64 declEnumHalf(float64 x) { return x / 2; }
+float64 declEnumTwice(float64 x) { return x * 2; }
+enum DeclEnumScale: float64(float64 x) {
+	Half: declEnumHalf,
+	Twice: declEnumTwice,
+}
+float64 declEnumHalfOf8 = DeclEnumScale.Half(8.);
+assertEq(4., declEnumHalfOf8);
+DeclEnumScale declEnumScale = DeclEnumScale.Twice;
+float64 declEnumTwiceOf8 = declEnumScale(8.);
+assertEq(16., declEnumTwiceOf8);
+float64 declEnumScaleFn(float64 x) = DeclEnumScale.Half;   // a value is a function
+float64 declEnumHalfOf2 = declEnumScaleFn(2.);
+assertEq(1., declEnumHalfOf2);
+// DeclEnumScale declEnumBadScale = declEnumHalf;           // error: enum variable can be assigned only from a value of the enumeration
+
 // an anonymous enumeration exposes its values to the declaring scope directly,
 // without creating a new enumeration type
 enum: int32 {
@@ -1235,6 +1352,69 @@ enum: int32 {
 }
 assertEq(0, DeclEnumAnonA);
 assertEq(1, DeclEnumAnonB);
+
+// an anonymous enumeration inside a record can contain instances of the record
+struct DeclEnumRgb: 1 {
+	uint8 r;
+	uint8 g;
+	uint8 b;
+
+	enum: DeclEnumRgb {
+		Red: { r: 255, g: 0, b: 0 },
+		Yellow: { r: 255, g: 255, b: 0 },
+	}
+}
+DeclEnumRgb declEnumRgb = DeclEnumRgb.Yellow;
+assertEq(255, declEnumRgb.g);
+// DeclEnumRgb.Red.g = 255;                 // error: values of an enumeration are constants
+
+// the base type can extend object, the values are instances stored in read only memory, not on the heap
+struct DeclEnumShape: object {
+	int32 sides;
+}
+struct DeclEnumBox: DeclEnumShape {
+	int32 width;
+	int32 height;
+}
+enum DeclEnumShapes: DeclEnumShape {
+	Triangle: { sides: 3 },
+	Box: DeclEnumBox { sides: 4, width: 10, height: 20 },   // a value can be an extension of the base type
+}
+DeclEnumShapes declEnumShape = DeclEnumShapes.Box;
+assertEq(4, declEnumShape.sides);
+assert(object.type(declEnumShape) == DeclEnumBox);
+assert(declEnumShape == DeclEnumShapes[1]);
+if (DeclEnumBox declEnumBox = object.as(declEnumShape, DeclEnumBox)) {
+	assertEq(20, declEnumBox.height);
+}
+DeclEnumShape declEnumShapes[] = DeclEnumShapes;         // a slice of references to the values
+assertEq(3, declEnumShapes[0].sides);
+// declEnumShape.sides = 5;                 // error: values of an enumeration are constants
+// declEnumShapes[0].sides = 5;             // runtime error: invalid memory access
+// object.destroy(declEnumShape);           // runtime error: invalid memory access
+
+// an anonymous enumeration inside an extended object type
+struct DeclEnumObj: object {
+	uint8 r;
+	uint8 g;
+	uint8 b;
+
+	enum: DeclEnumObj {
+		Red: { r: 255, g: 0, b: 0 },
+		Yellow: { r: 255, g: 255, b: 0 },
+	}
+}
+
+DeclEnumObj declEnumObj = DeclEnumObj.Yellow;
+assertEq(255, declEnumObj.g);
+
+Easing easingEnum = Easing["expo"];
+assert(easingEnum(1) == 1 && easingEnum(0) == 0);
+assert(easingEnum(.5) < 1 && easingEnum(.5) > 0);
+
+float64 easingFunc(float64 x) = Easing["expo"];
+assert(easingFunc(1) == 1 && easingFunc(0) == 0);
+assert(easingFunc(.5) < 1 && easingFunc(.5) > 0);
 ```
 
 ## Records
@@ -2109,7 +2289,8 @@ The documented public symbols of the standard library and of the loaded extensio
 ## DebugTimer
 small timer to measure elapsed time
 
-- `start(): DebugTimer`: create a new timer and start it
+- `start(): DebugTimer`: create a `System.millis()` based timer and start it
+- `clock(): DebugTimer`: create a `System.clock()` based timer and start it
 - `end(timer: DebugTimer, message: char[*]): void`: log time spent since start
 - `lap(timer: DebugTimer, message: char[*]): void`: log time spent since last lap
 
@@ -2842,16 +3023,14 @@ Month of year, January is 1, February is 2, ...
 
 
 ## cmplStd/lib/time/Datetime.cmpl
-- `Month(index: int32): Month`: FIXME: implement enum indexing
-- `indexOf(value: Month): int32`: FIXME: implement enum indexing
+- `indexOf(value: Month): int32`: Zero based index of the month: 0 is January, 1 is February, ...
 
 ## Weekday
 Day of week, Monday is 1, Tuesday is 2, ...
 
 
 ## cmplStd/lib/time/Datetime.cmpl
-- `Weekday(index: int32): Weekday`: FIXME: implement enum indexing
-- `indexOf(value: Weekday): int32`: FIXME: implement enum indexing
+- `indexOf(value: Weekday): int32`: Zero based index of the day of week: 0 is Monday, 1 is Tuesday, ...
 
 ## Calendar
 Type of the calendar
@@ -3105,24 +3284,24 @@ Utf-8 encoder
 
 ## Easing
 Easing functions map an input of [0, 1) usually to [0, 1) with an acceleration
+- `linear`: returns `t` unchanged
+- `quad`: quadratic easing `t^2`
+- `cubic`: cubic easing `t^3`
+- `quart`: quartic easing `t^4`
+- `quint`: quintic easing `t^5`
+- `expo`: exponential easing `2^(10 * (t - 1))`
+- `sine`: sinusoidal easing `1 - cos(t * pi / 2)`
+- `circle`: circular easing `1 - sqrt(1 - t^2)`
+- `elastic`: an exponentially growing sine wave, overshooting like a spring
+- `back`: pulls back slightly before moving forward
+- `bounce`: bounces like a ball dropped to the ground
 
-- `linear(t: float64): float64`: Linear easing: returns `t` unchanged
-- `quad(t: float64): float64`: Quadratic easing: `t^2`
-- `cubic(t: float64): float64`: Cubic easing: `t^3`
-- `quart(t: float64): float64`: Quartic easing: `t^4`
-- `quint(t: float64): float64`: Quintic easing: `t^5`
-- `expo(t: float64): float64`: Exponential easing: `2^(10 * (t - 1))`
-- `sine(t: float64): float64`: Sinusoidal easing: `1 - cos(t * pi / 2)`
-- `circle(t: float64): float64`: Circular easing: `1 - sqrt(1 - t^2)`
-- `elastic(t: float64): float64`: Elastic easing: an exponentially growing sine wave, overshooting like a spring
-- `back(t: float64): float64`: Back easing: pulls back slightly before moving forward
-- `bounce(t: float64): float64`: Bounce easing: bounces like a ball dropped to the ground
 
 ## cmplStd/lib/math/Easing.cmpl
-- `in(ease(ratio: float64): float64, ratio: float64): float64`: ease in, ex: Easing.elastic.in(t)
-- `out(ease(ratio: float64): float64, ratio: float64): float64`: ease out, ex: Easing.elastic.out(t)
-- `inOut(ease(ratio: float64): float64, ratio: float64): float64`: ease in and out, ex: Easing.elastic.inOut(t)
-- `outIn(ease(ratio: float64): float64, ratio: float64): float64`: ease out and in, ex: Easing.elastic.outIn(t)
+- `in(ease: Easing, ratio: float64): float64`: ease in, ex: Easing.elastic.in(t)
+- `out(ease: Easing, ratio: float64): float64`: ease out, ex: Easing.elastic.out(t)
+- `inOut(ease: Easing, ratio: float64): float64`: ease in and out, ex: Easing.elastic.inOut(t)
+- `outIn(ease: Easing, ratio: float64): float64`: ease out and in, ex: Easing.elastic.outIn(t)
 
 ## Polynomial
 Polynomial with `float64` coefficients, the coefficient at index `i` belongs to the term of degree `i`

@@ -370,6 +370,16 @@ static inline int isIndirect(symn sym) {
 		case CAST_obj:
 			return CAST_obj;
 
+		case CAST_enm:
+			if (isTypename(sym) && sym->type != NULL) {
+				if (castOf(sym->type) == CAST_val) {
+					// values of a record enumeration are references to the elements of the values table
+					return CAST_ptr;
+				}
+				return isIndirect(sym->type);
+			}
+			return 0;
+
 		default:
 			return 0;
 	}

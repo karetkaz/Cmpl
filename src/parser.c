@@ -459,6 +459,14 @@ static int isDefaultInitializable(ccContext ctx, symn type) {
 	return 1;
 }
 
+/// Check if the variable is, or is part of the static table with the values of an enumeration.
+static int isEnumTableAst(astn variable) {
+	while (variable != NULL && (variable->kind == OPER_idx || variable->kind == OPER_dot)) {
+		variable = variable->op.lhso;
+	}
+	return variable != NULL && variable->kind == TOKEN_var && isEnumTable(variable->id.link);
+}
+
 static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer, astn list) {
 	dieif(initializer->kind != STMT_beg, ERR_INTERNAL_ERROR);
 	if (initializer->type != NULL) {
@@ -490,12 +498,18 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 			spreadCopy = spread;
 		}
 	}
-	else if (initializer->stmt.stmt == NULL && variable->type != NULL && isFixedSizeArray(variable->type)
-			&& variable->type->type != NULL && isDefaultInitializable(ctx, variable->type->type)) {
+	else if (initializer->stmt.stmt == NULL && variable->type != NULL && isFixedSizeArray(variable->type)) {
 		// `{}` on a fixed size array: fill every element with the default value, same as `{...{}}`
-		spread = spreadFill = newAstn(ctx, STMT_beg);
-		spread->file = initializer->file;
-		spread->line = initializer->line;
+		symn elem = variable->type->type;
+		while (elem != NULL && isFixedSizeArray(elem)) {
+			// multidimensional array: the innermost element must have a default value
+			elem = elem->type;
+		}
+		if (elem != NULL && isDefaultInitializable(ctx, elem)) {
+			spread = spreadFill = newAstn(ctx, STMT_beg);
+			spread->file = initializer->file;
+			spread->line = initializer->line;
+		}
 	}
 
 	// primitive initialized with a single value: `float64 x = {3.14};`
@@ -751,7 +765,16 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 
 		astn decls = idxDecl;
 		astn rhs = NULL;
-		if (spreadZero || spreadFill != NULL) {
+		astn sub = NULL;
+		if ((spreadZero || spreadFill != NULL) && isFixedSizeArray(elem)) {
+			// nested fixed size array: arrays are not assignable, initialize every element in place
+			sub = spreadFill;
+			if (sub == NULL) {
+				sub = newAstn(ctx, STMT_beg);
+				sub->stmt.init = spread;
+			}
+		}
+		else if (spreadZero || spreadFill != NULL) {
 			// fill: evaluate the element once, then copy it to every element
 			astn fillInit = spreadFill;
 			if (fillInit == NULL) {
@@ -795,6 +818,11 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 			rhs = opNode(ctx, NULL, OPER_idx, spreadCopy, lnkNode(ctx, idx));
 			rhs->file = spreadCopy->file;
 			rhs->line = spreadCopy->line;
+			if (isFixedSizeArray(elem)) {
+				// nested fixed size array: variable[.index] := {...source[.index]};
+				sub = newAstn(ctx, STMT_beg);
+				sub->stmt.init = rhs;
+			}
 		}
 		else {
 			error(ctx->rt, initializer->file, initializer->line, ERR_INVALID_INITIALIZER, initializer);
@@ -803,14 +831,34 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 
 		// for (<element>, <index>; .index < count; .index += 1) variable[.index] := <element>;
 		astn elemAt = opNode(ctx, NULL, OPER_idx, variable, lnkNode(ctx, idx));
-		astn assign = opNode(ctx, NULL, INIT_set, elemAt, rhs);
-		assign->file = elemAt->file = variable->file;
-		assign->line = elemAt->line = variable->line;
-		if (typeCheck(ctx, NULL, assign, 1) == NULL) {
-			error(ctx->rt, variable->file, variable->line, ERR_INVALID_INITIALIZER, initializer);
-			return initializer;
+		astn assign = NULL;
+		elemAt->file = variable->file;
+		elemAt->line = variable->line;
+		if (sub != NULL) {
+			// { variable[.index] := {<sub initializer>}; }
+			if (typeCheck(ctx, NULL, elemAt, 1) == NULL) {
+				error(ctx->rt, variable->file, variable->line, ERR_INVALID_INITIALIZER, initializer);
+				return initializer;
+			}
+			sub->type = elem;
+			sub->file = variable->file;
+			sub->line = variable->line;
+			assign = newAstn(ctx, STMT_beg);
+			assign->type = ctx->type_vid;
+			assign->file = variable->file;
+			assign->line = variable->line;
+			expandInitializerObj(ctx, elemAt, sub, assign);
 		}
-		assign->type = ctx->type_vid;
+		else {
+			assign = opNode(ctx, NULL, INIT_set, elemAt, rhs);
+			assign->file = variable->file;
+			assign->line = variable->line;
+			if (typeCheck(ctx, NULL, assign, 1) == NULL) {
+				error(ctx->rt, variable->file, variable->line, ERR_INVALID_INITIALIZER, initializer);
+				return initializer;
+			}
+			assign->type = ctx->type_vid;
+		}
 
 		astn test = opNode(ctx, NULL, OPER_clt, lnkNode(ctx, idx), intNode(ctx, count));
 		astn inc = opNode(ctx, NULL, OPER_add, lnkNode(ctx, idx), intNode(ctx, 1));
@@ -935,6 +983,16 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 
 		astn new = lnkNode(ctx, ctx->libc_new);
 		astn arg = lnkNode(ctx, type);
+		if (isEnumTableAst(variable) && ctx->libc_ini != NULL) {
+			// values of an enumeration are instantiated in the read only memory: `object.init(type, memory)`
+			// the memory is reserved when the code is generated, when the size of the type is known
+			astn memory = newAstn(ctx, TOKEN_opc);
+			memory->type = ctx->type_ptr;
+			memory->opc.code = opc_lref;
+			memory->opc.args = 0;
+			new = lnkNode(ctx, ctx->libc_ini);
+			arg = argNode(ctx, arg, memory);
+		}
 		astn call = opNode(ctx, type, OPER_fnc, new, arg);
 		call->file = arg->file = new->file = initializer->file;
 		call->line = arg->line = new->line = initializer->line;
@@ -985,7 +1043,8 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 	// add default initializer of uninitialized fields
 	int unionZeroed = 0;
 	int unionFields = 0;
-	size_t unionInitSize = type->size;
+	// members of an object are after the type reference, the offsets are missing while the type is declared
+	size_t unionInitSize = isObjectType(type) ? 0 : type->size;
 	for (symn field = type->fields; field; field = field->next) {
 		if (isStatic(field)) {
 			continue;
@@ -1994,6 +2053,10 @@ static astn declaration(ccContext ctx, ccKind attr, astn *args, const char* doc)
 	}
 
 	symn def = declare(ctx, (attr & MASK_attr) | KIND_var | cast, tag, type, params, doc);
+	if (def != NULL && params == NULL && enumSignature(type) != NULL) {
+		// values of a function enumeration are invokable: `Easing ease = Easing.quad; ease(t);`
+		def->params = enumSignature(type);
+	}
 	if (skipToken(ctx, ASGN_set, 0)) {
 		astn init = initializer(ctx, def);
 		if (init == NULL || init == ctx->init_und) {
@@ -2046,6 +2109,13 @@ static astn declaration(ccContext ctx, ccKind attr, astn *args, const char* doc)
 			}
 		}
 		else if (init->type != ctx->emit_opc) {
+			if (isOptional(def)) {
+				// optional target receives null if the name is not found: `Enum value? = Enum[name];`
+				astn required = enumLookupRequired(ctx, init);
+				if (required != NULL) {
+					required->cInt = 0;
+				}
+			}
 			if (!canAssign(ctx, def, init, ATTR_mut | ATTR_opt)) {
 				if (!canAssign(ctx, def, init, 0)) {
 					error(ctx->rt, init->file, init->line, ERR_INVALID_INITIALIZER, init);
@@ -2375,7 +2445,72 @@ static astn declare_record(ccContext ctx, ccKind attr, const char* doc) {
 	return tag;
 }
 
+/// Declare the static table of the values of an enumeration: `element .values[length]`.
+static symn declareEnumTable(ccContext ctx, astn at, const char *name, symn element, int64_t length) {
+	symn array = newSymn(ctx, KIND_typ);
+	addLength(ctx, array, intNode(ctx, length));
+	array->kind = ATTR_stat | KIND_typ | CAST_arr;
+	array->offs = vmOffset(ctx->rt, array);
+	array->size = length * element->size;
+	array->type = element;
+
+	astn tag = tagNode(ctx, name);
+	tag->file = at->file;
+	tag->line = at->line;
+	return declare(ctx, ATTR_stat | KIND_var | CAST_val, tag, array, NULL, NULL);
+}
+
+/// Initialize a static table of an enumeration with the collected values.
+static void initEnumTable(ccContext ctx, symn table, astn init) {
+	init->lst.tail = NULL;
+	table->init = expandInitializer(ctx, table, init);
+	if (table->init != NULL) {
+		table->init->type = table->type;
+	}
+}
+
+/// Append the next value to the initializer list of the values table.
+static void addEnumValue(astn list, astn value, astn tag) {
+	if (value->file == NULL) {
+		value->file = tag->file;
+		value->line = tag->line;
+	}
+	value->next = NULL;
+	addTail(list, value);
+}
+
+/** Parse the function base type of an enumeration: `float64(float64 t)`.
+ * The base type is an anonymous function type, holding the signature of the values in its parameters.
+ * @param ctx Compiler context.
+ * @param tok The return type of the function.
+ * @return The function type, or null on error.
+ */
+static symn enumFunction(ccContext ctx, astn tok) {
+	if (!typeCheck(ctx, NULL, tok, 1) || !isTypeExpr(tok)) {
+		error(ctx->rt, tok->file, tok->line, ERR_INVALID_BASE_TYPE, tok);
+		return NULL;
+	}
+	symn returns = linkOf(tok, 1);
+	skipToken(ctx, OPER_fnc, 1);
+	enter(ctx, tok, NULL);
+	parameters(ctx, returns, tok);
+	skipToken(ctx, RIGHT_par, 1);
+	symn params = leave(ctx, KIND_fun, vm_stk_align, 0, NULL, NULL);
+
+	symn function = newSymn(ctx, KIND_typ);
+	function->kind = ATTR_stat | KIND_typ | CAST_ptr;
+	function->offs = vmOffset(ctx->rt, function);
+	function->name = ctx->type_fun->name;
+	function->size = ctx->type_fun->size;
+	function->type = ctx->type_rec;
+	function->params = params;
+	return function;
+}
+
 /** Parse the declaration of an enumeration.
+ * The values of a named enumeration are also stored in a static table, in the order of declaration:
+ * `Enum[i]` is the i-th value, `Enum.length` is the count of the values.
+ * The members of an enumeration with a record base type are references to the elements of the table.
  * @param ctx Compiler context.
  * @param doc Documentation string.
  * @return root of declaration.
@@ -2390,20 +2525,27 @@ static astn declare_enum(ccContext ctx, const char* doc) {
 	symn base = ctx->type_int;
 
 	if (skipToken(ctx, OPER_cln, 0)) {			// ':' base type
-		astn tok = expression(ctx, 0);
-		if (tok != NULL) {
+		astn next = ctx->nextToken;
+		if (next != NULL && next->kind == TOKEN_var && next->next != NULL && next->next->kind == OPER_fnc) {
+			// function base type: `enum Easing: float64(float64 t) { ... }`
+			base = enumFunction(ctx, nextToken(ctx, TOKEN_var, 0));
+		}
+		else if ((next = expression(ctx, 0)) != NULL) {
 			base = NULL;
 			// type-check the base type
-			if (typeCheck(ctx, NULL, tok, 0) && isTypeExpr(tok)) {
-				base = linkOf(tok, 1);
+			if (typeCheck(ctx, NULL, next, 0) && isTypeExpr(next)) {
+				base = linkOf(next, 1);
 			}
 			else {
-				error(ctx->rt, tok->file, tok->line, ERR_INVALID_BASE_TYPE, tok);
+				error(ctx->rt, next->file, next->line, ERR_INVALID_BASE_TYPE, next);
 			}
 		}
 		else {
 			error(ctx->rt, ctx->file, ctx->line, ERR_INVALID_BASE_TYPE, peekToken(ctx, TOKEN_any));
 		}
+	}
+	if (base == NULL) {
+		base = ctx->type_int;
 	}
 
 	symn type = NULL;
@@ -2412,9 +2554,45 @@ static astn declare_enum(ccContext ctx, const char* doc) {
 		enter(ctx, tag, type);
 	}
 
-	int64_t nextValue = 0;
+	// members of a record or object enumeration are the elements of the table of values
+	int isRecord = refCast(base) == CAST_val || isObjectType(base);
+	// members of a function enumeration are references to functions, invokable with the signature of the base type
+	symn signature = base->params;
 	astn ast = initializer(ctx, NULL);
-	for (astn prop = ast->stmt.stmt; prop != NULL; prop = prop->next) {
+	if (ast == NULL || ast->kind != STMT_beg) {
+		error(ctx->rt, ctx->file, ctx->line, ERR_INITIALIZER_EXPECTED, ast);
+		ast = NULL;
+	}
+
+	int64_t length = 0;
+	for (astn prop = ast ? ast->stmt.stmt : NULL; prop != NULL; prop = prop->next) {
+		length += 1;
+	}
+
+	symn values = NULL;
+	astn valuesInit = NULL;
+	if (length > 0 && (type != NULL || isRecord)) {
+		// static table of the values: `base .values[length]`
+		values = declareEnumTable(ctx, ast, enum_tag_values, base, length);
+		valuesInit = newAstn(ctx, STMT_beg);
+		valuesInit->file = ast->file;
+		valuesInit->line = ast->line;
+	}
+	else if (isRecord || signature != NULL) {
+		error(ctx->rt, ctx->file, ctx->line, ERR_INVALID_BASE_TYPE, tag);
+	}
+
+	if (values != NULL && type != NULL) {
+		astn countInit = castTo(ctx, intNode(ctx, length), ctx->type_int);
+		symn count = install(ctx, "length", ATTR_stat | KIND_def | refCast(ctx->type_int), 0, ctx->type_int, countInit);
+		if (count != NULL) {
+			count->doc = type_doc_builtin;
+		}
+	}
+
+	int64_t index = 0;
+	int64_t nextValue = 0;
+	for (astn prop = ast ? ast->stmt.stmt : NULL; prop != NULL; prop = prop->next, index += 1) {
 		astn id = prop->kind == INIT_set ? prop->op.lhso : prop;
 		if (id == NULL || id->kind != TOKEN_var) {
 			error(ctx->rt, prop->file, prop->line, ERR_INITIALIZER_EXPECTED, prop);
@@ -2423,6 +2601,61 @@ static astn declare_enum(ccContext ctx, const char* doc) {
 
 		// enumeration values are documented public symbols
 		symn member = declare(ctx, ATTR_stat | KIND_def | CAST_val, id, base, NULL, id->id.name);
+
+		if (isRecord) {
+			if (id == prop) {
+				error(ctx->rt, id->file, id->line, ERR_INITIALIZER_EXPECTED, prop);
+				continue;
+			}
+			if (values == NULL) {
+				continue;
+			}
+			// the value is type-checked with the initialization of the table: `.values[index] = value`
+			addEnumValue(valuesInit, prop->op.rhso, id);
+
+			// the member is a reference to the element of the table: `Enum.Member => .values[index]`
+			astn element = opNode(ctx, base, OPER_idx, lnkNode(ctx, values), intNode(ctx, index));
+			element->file = element->op.lhso->file = element->op.rhso->file = id->file;
+			element->line = element->op.lhso->line = element->op.rhso->line = id->line;
+			member->init = castTo(ctx, element, type);
+			if (type != NULL) {
+				member->type = type;
+			}
+			dbgInfo("%s:%u: enum.member: `%t` => %+T", prop->file, prop->line, prop, member);
+			continue;
+		}
+
+		if (signature != NULL) {
+			if (id == prop) {
+				error(ctx->rt, id->file, id->line, ERR_INITIALIZER_EXPECTED, prop);
+				continue;
+			}
+			if (values == NULL) {
+				continue;
+			}
+			// the value must be a function matching the signature: `quad: quadFn`
+			astn value = prop->op.rhso;
+			if (!typeCheck(ctx, NULL, value, 1)) {
+				continue;
+			}
+			struct symNode function = {0};
+			function.name = member->name;
+			function.kind = KIND_var | CAST_ptr;
+			function.type = ctx->type_fun;
+			function.params = signature;
+			symn linked = linkOf(value, 1);
+			if (linked == NULL || !isFunction(linked) || !canAssign(ctx, &function, value, 0)) {
+				error(ctx->rt, id->file, id->line, ERR_INVALID_VALUE_ASSIGN, member, value);
+				continue;
+			}
+			member->init = value;
+			member->type = type;
+			member->params = signature;
+			addEnumValue(valuesInit, lnkNode(ctx, member), id);
+			dbgInfo("%s:%u: enum.member: `%t` => %+T", prop->file, prop->line, prop, member);
+			continue;
+		}
+
 		astn value = NULL;
 		if (id == prop) {
 			value = intNode(ctx, nextValue);
@@ -2460,12 +2693,19 @@ static astn declare_enum(ccContext ctx, const char* doc) {
 			error(ctx->rt, id->file, id->line, ERR_INVALID_VALUE_ASSIGN, member, value);
 		}
 		member->init = castTo(ctx, value, type == NULL ? base : type);
+		if (values != NULL) {
+			addEnumValue(valuesInit, lnkNode(ctx, member), id);
+		}
 		dbgInfo("%s:%u: enum.member: `%t` => %+T", prop->file, prop->line, prop, member);
+	}
+
+	if (values != NULL) {
+		initEnumTable(ctx, values, valuesInit);
 	}
 
 	if (type != NULL) {
 		type->fields = leave(ctx, KIND_typ, vm_stk_align, 0, &type->size, NULL);
-		type->size = base->size;
+		type->size = isRecord ? vm_ref_size : base->size;
 	}
 
 	return tag;

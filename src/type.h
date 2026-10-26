@@ -156,10 +156,37 @@ static inline ccKind refCast(symn sym) {
 		}
 	}
 	if (got == CAST_enm && isEnumType(sym)) {
-		return refCast(sym->type);
+		got = refCast(sym->type);
+		if (got == CAST_val) {
+			// values of a record enumeration are references to the elements of the values table
+			return CAST_ptr;
+		}
 	}
 	return got;
 }
+
+/// Values of an enumeration with a record, object or function base type are references, keeping the enumeration type.
+static inline int isEnumReference(symn type) {
+	ccKind cast = refCast(type);
+	return isEnumType(type) && (cast == CAST_ptr || cast == CAST_obj);
+}
+
+/// The signature of the values of an enumeration with a function base type: `enum Easing: float64(float64 t)`.
+static inline symn enumSignature(symn type) {
+	if (type == NULL || !isEnumType(type) || type->type == NULL) {
+		return NULL;
+	}
+	return type->type->params;
+}
+
+/// Check if the symbol is the hidden static array containing the values of an enumeration: `.values`.
+int isEnumTable(symn sym);
+
+/// The hidden static array containing the values of an enumeration, in declaration order.
+symn enumValues(ccContext ctx, symn type);
+
+/// The `required` argument of a runtime lookup by name `Enum[name]`, null if the expression is not a lookup.
+astn enumLookupRequired(ccContext ctx, astn ast);
 
 static inline size_t refSize(symn sym) {
 	switch (refCast(sym)) {

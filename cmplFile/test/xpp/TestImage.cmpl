@@ -1,0 +1,293 @@
+// parse an equation, optimize its syntax tree, then evaluate it for each pixel of a grayscale image
+inline "./Evaluator.cmpl";
+
+inline ENABLE_OPTIMIZATION = true;
+
+// a function which can be invoked from the equation
+struct Function {
+	int32 argc;
+	float64 invoke(float64 arguments[]);
+
+	static float64 abs(float64 arguments[]) {
+		return Float64.abs(arguments[0]);
+	}
+
+	static float64 sign(float64 arguments[]) {
+		return Float64.sign(arguments[0]);
+	}
+
+	static float64 mix(float64 arguments[]) {
+		float64 min = arguments[0];
+		float64 max = arguments[1];
+		float64 t = arguments[2];
+		return min + t * (max - min);
+	}
+
+	static float64 smoothstep(float64 arguments[]) {
+		float64 min = arguments[0];
+		float64 max = arguments[1];
+		float64 t = (arguments[2] - min) / (max - min);
+		if (t < 0) {
+			return 0;
+		}
+		if (t > 1) {
+			return 1;
+		}
+		return t * t * (3 - 2 * t);
+	}
+}
+
+// the functions which can be invoked from the equation, looked up by name: `Functions["mix"]`
+enum Functions: Function {
+	abs: { argc: 1, invoke: Function.abs },
+	sign: { argc: 1, invoke: Function.sign },
+	mix: { argc: 3, invoke: Function.mix },
+	smoothstep: { argc: 3, invoke: Function.smoothstep },
+}
+
+struct TestImage: Evaluator {
+
+	// nodes replaced by the optimizer, evaluated without lookups and parsing
+	struct OptimizedNode: Parser.Node {
+		float64 getValue(OptimizedNode this);
+	}
+
+	// node representing a parsed value or variable, like: `3.1415...`
+	struct VarNode: OptimizedNode {
+		float64 value = 0;
+
+		// link to the next variable, variables are kept in a linked list
+		VarNode next = null;
+
+		float64 getValue^(VarNode this) {
+			return this.value;
+		}
+	}
+
+	// node representing a variable update, like: `x = 3 * y`
+	struct SetNode: OptimizedNode {
+		Evaluator evaluator;
+		VarNode var;
+
+		float64 getValue^(SetNode this) {
+			Evaluator evaluator = this.evaluator;
+			float64 value = evaluator.evaluate(evaluator, this.right);
+			return this.var.value = value;
+		}
+	}
+
+	// node representing a function call, like: `smoothstep(1, h, .98)`
+	struct FunNode: OptimizedNode {
+		Evaluator evaluator;
+		float64 arguments[];
+		float64 fun(float64 arguments[]);
+
+		float64 getValue^(FunNode this) {
+			if (this.right != null) {
+				Evaluator.evaluateArguments(this.evaluator, &this.arguments, 0, this.right);
+			}
+			return this.fun(this.arguments);
+		}
+	}
+
+	VarNode variables;
+	VarNode x;
+	VarNode y;
+
+	static VarNode getVar(TestImage this, char name[]) {
+		for (VarNode node = this.variables; node != null; node = node.next) {
+			if (node.text.equals(name)) {
+				return node;
+			}
+		}
+		return null;
+	}
+
+	static VarNode getVarOrPut(TestImage this, char name[]) {
+		if (VarNode node = this.getVar(name)) {
+			return node;
+		}
+		VarNode node = {
+			token: Lexer.Token.Value,
+			position: -1,
+			text: name,
+			next: this.variables,
+		};
+		this.variables = node;
+		return node;
+	}
+
+	float64 onValue^(TestImage this, char value[]) {
+		static if (ENABLE_OPTIMIZATION) {
+			abort("Not optimized out value", value);
+		}
+		if (VarNode node = this.getVar(value)) {
+			return node.value;
+		}
+		return float64(value);
+	}
+
+	float64 onArray^(TestImage this, char array[], int32 subscript) {
+		abort("Arrays are not supported");
+		return 0;
+	}
+
+	float64 onFunction^(TestImage this, char function[], float64 arguments[]) {
+		static if (ENABLE_OPTIMIZATION) {
+			abort("Not optimized out function", function);
+		}
+		Functions fun = Functions[function];
+		assert(arguments.length == fun.argc, "Invalid number of arguments");
+		return fun.invoke(arguments);
+	}
+
+	float64 evaluate^(TestImage this, Parser.Node node) {
+		// optimized nodes are created only from value, function and assignment nodes,
+		// check the token first, as the runtime type check is much more expensive
+		Lexer.Token token = node.token;
+		if (token == Lexer.Token.Value || token == Lexer.Token.Fun || token == Lexer.Token.Set) {
+			if (OptimizedNode optimized = node.as(OptimizedNode)) {
+				return optimized.getValue(optimized);
+			}
+		}
+
+		if (node.token == Lexer.Token.Set) {
+			static if (ENABLE_OPTIMIZATION) {
+				abort("Not optimized out assignment");
+			}
+			// set or create a new variable and update its value
+			float64 value = this.evaluate(this, node.right);
+			VarNode var = this.getVarOrPut(node.left.text);
+			return var.value = value;
+		}
+
+		if (node.token == Lexer.Token.Coma) {
+			// enable a chain of expressions, returning the value of the last one
+			this.evaluate(this, node.left);
+			return this.evaluate(this, node.right);
+		}
+
+		return Evaluator.evaluate(this, node);
+	}
+
+	Parser.Node optimize^(TestImage this, Parser.Node node) {
+		if (node == null) {
+			return null;
+		}
+
+		if (node.token == Lexer.Token.Value) {
+			// replace with a value or variable node
+			if (VarNode var = this.getVar(node.text)) {
+				return var;
+			}
+			float64 value = float64(node.text);
+			if (Float64.isUndefined(value)) {
+				node.error("Invalid value or variable");
+			}
+			return VarNode {
+				token: node.token,
+				position: node.position,
+				text: node.text,
+				value: value,
+			};
+		}
+
+		if (node.token == Lexer.Token.Fun) {
+			if (node.left == null) {
+				// replace node with subtree: (3 + 7)
+				return this.optimize(this, node.right);
+			}
+
+			assert(node.left.token == Lexer.Token.Value, "must be a value");
+			Functions fun = Functions[node.left.text];
+
+			Parser.Node right = this.optimize(this, node.right);
+			int32 argc = countArgs(right);
+
+			assert(argc == fun.argc, "Invalid number of arguments");
+			float64 arguments[*] = pointer.alloc(null, argc * sizeof(float64));
+			return FunNode {
+				token: Lexer.Token.Fun,
+				position: -1,
+				text: "<optimized function call node>",
+				right: right,
+				evaluator: this,
+				arguments: arguments[... argc],
+				fun: fun.invoke,
+			};
+		}
+
+		if (node.token == Lexer.Token.Set) {
+			// replace or create variable: x = 5
+			assert(node.left.token == Lexer.Token.Value, "must be a value");
+			return SetNode {
+				token: Lexer.Token.Set,
+				position: -1,
+				text: "<optimized variable set node>",
+				right: this.optimize(this, node.right),
+				evaluator: this,
+				var: this.getVarOrPut(node.left.text),
+			};
+		}
+
+		return Evaluator.optimize(this, node);
+	}
+}
+
+int32 size = 512;
+
+char equationYinYang[] = "\
+h = x * x + y * y, h > 1 || (
+	d = abs(y) - h,
+	a = d - .23,
+	b = h - 1,
+	c = sign(a * b * (y + x + (y - x) * sign(d))),
+	c = mix(c, 0, smoothstep(1, h, 0.98)),
+	c = mix(c, 1, smoothstep(1.02, h, 1)),
+	c
+)";
+
+TestImage evaluator = {
+	variables: null,
+	x: evaluator.getVarOrPut("x"),
+	y: evaluator.getVarOrPut("y"),
+};
+DebugTimer timer = DebugTimer.clock();
+Parser.Node root = Parser.parse(equationYinYang);
+timer.lap("parseTime.millis");
+
+if (ENABLE_OPTIMIZATION) {
+	root = evaluator.optimize(root);
+	timer.lap("optimizeTime.millis");
+}
+
+// evaluate first time
+evaluator.x.value = 0;
+evaluator.y.value = 0;
+evaluator.evaluate(root);
+timer.lap("eval0Time.millis");
+
+// write the value of each evaluation to the file
+
+TextWriter img = AsciiWriter {
+	writer: BufferedFileWriter("test.ppm", false),
+};
+img.write("P2\n").write(size, img.format).write(" ").write(size, img.format).write(" 255\n");
+
+float64 center = 2. / (size + 1);
+for (int y = 1; y <= size; y += 1) {
+	evaluator.y.value = y * center - 1;
+	for (int x = 1; x <= size; x += 1) {
+		evaluator.x.value = x * center - 1;
+		float64 value = 255 * evaluator.evaluate(root);
+		value = Float64.clamp(value, 0, 255);
+		if (x > 1) {
+			img.write(" ");
+		}
+		img.write(int32(value), img.format);
+	}
+	img.write("\n");
+}
+img.close();
+
+timer.end("totalTime.millis");

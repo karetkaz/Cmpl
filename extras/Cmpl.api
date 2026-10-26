@@ -76,6 +76,7 @@ variant.type(value: variant): typename # @builtin
 variant.data(value: variant): pointer # @builtin
 object # @builtin
 object.create(type: typename): pointer # @builtin
+object.init(type: typename, memory: pointer): pointer # @builtin
 object.destroy(this: object): void # @builtin
 object.as(this: object, type: typename): pointer # @builtin
 object.type(this: object): typename # @builtin
@@ -418,12 +419,14 @@ abort(): void # report message with stacktrace at `abort` logging level and abor
 assert(condition: bool, message: char[*], details: variant[]): void # report message and abort the execution if the assertion condition fails (is false)
 assert(condition: bool, details: variant[]): void # report message and abort the execution if the assertion condition fails (is false)
 DebugTimer # small timer to measure elapsed time
+DebugTimer.clock(): float64
 DebugTimer.start
 DebugTimer.last
-DebugTimer.start(): DebugTimer # create a new timer and start it
-DebugTimer.end(timer: DebugTimer): int64
-DebugTimer.lap(timer: DebugTimer): int64
-DebugTimer.print(message: char[*], time: int64): void
+DebugTimer.start(): DebugTimer # create a `System.millis()` based timer and start it
+DebugTimer.clock(): DebugTimer # create a `System.clock()` based timer and start it
+DebugTimer.end(timer: DebugTimer): float64
+DebugTimer.lap(timer: DebugTimer): float64
+DebugTimer.print(message: char[*], time: float64): void
 DebugTimer.end(timer: DebugTimer, message: char[*]): void # log time spent since start
 DebugTimer.lap(timer: DebugTimer, message: char[*]): void # log time spent since last lap
 NotEquals # Record used for debugging purposes, containing expected, returned and an array of extra values
@@ -1140,6 +1143,7 @@ RunningStat.variance(this: RunningStat): float64 # Returns the variance of all v
 RunningStat.stddev(this: RunningStat): float64 # Returns the standard deviation of all values added to the stats
 RunningStat.sum(this: RunningStat): float64 # Returns the sum of all values added to the stats
 Timeunit # enumeration of some known time units, used for conversions and to specify the precision
+Timeunit.length # @builtin
 Timeunit.Nanos
 Timeunit.Micros
 Timeunit.Millis
@@ -1189,6 +1193,7 @@ Timezone.utc(): Timezone # UTC timezone (offset always zero)
 Timezone.local(): Timezone # Host computer local timezone (offset follows system DST rules)
 Timezone.lookup(name: char[]): Timezone # Lookup timezone by IANA / Windows name (not implemented yet)
 Month # Month of year, January is 1, February is 2, ...
+Month.length # @builtin
 Month.January
 Month.February
 Month.March
@@ -1201,9 +1206,9 @@ Month.September
 Month.October
 Month.November
 Month.December
-Month(index: int32): Month # FIXME: implement enum indexing
-indexOf(value: Month): int32 # FIXME: implement enum indexing
+indexOf(value: Month): int32 # Zero based index of the month: 0 is January, 1 is February, ...
 Weekday # Day of week, Monday is 1, Tuesday is 2, ...
+Weekday.length # @builtin
 Weekday.Monday
 Weekday.Tuesday
 Weekday.Wednesday
@@ -1211,9 +1216,9 @@ Weekday.Thursday
 Weekday.Friday
 Weekday.Saturday
 Weekday.Sunday
-Weekday(index: int32): Weekday # FIXME: implement enum indexing
-indexOf(value: Weekday): int32 # FIXME: implement enum indexing
+indexOf(value: Weekday): int32 # Zero based index of the day of week: 0 is Monday, 1 is Tuesday, ...
 Calendar # Type of the calendar
+Calendar.length # @builtin
 Calendar.Gregorian
 Datetime # DateTime represents the parts of an instant in time.
 Datetime.year # Year: 1970
@@ -1414,22 +1419,35 @@ Utf8Reader.decode(this: Utf8Reader, chars: uint32[]): int32 # This abstract meth
 Utf8Writer # Utf-8 encoder
 Utf8Writer.encode(bytes: uint8[4], cp: uint32): int32 # encode a codepoint to utf-8 bytes and return the number of bytes written
 Utf8Writer.encode(this: Utf8Writer, chars: uint32[]): void # This abstract method must be implemented in subclasses containing the proper implementation\n\t * the method must encode and write all the characters from the `chars` array
-Easing # Easing functions map an input of [0, 1) usually to [0, 1) with an acceleration
-Easing.linear(t: float64): float64 # Linear easing: returns `t` unchanged
-Easing.quad(t: float64): float64 # Quadratic easing: `t^2`
-Easing.cubic(t: float64): float64 # Cubic easing: `t^3`
-Easing.quart(t: float64): float64 # Quartic easing: `t^4`
-Easing.quint(t: float64): float64 # Quintic easing: `t^5`
-Easing.expo(t: float64): float64 # Exponential easing: `2^(10 * (t - 1))`
-Easing.sine(t: float64): float64 # Sinusoidal easing: `1 - cos(t * pi / 2)`
-Easing.circle(t: float64): float64 # Circular easing: `1 - sqrt(1 - t^2)`
-Easing.elastic(t: float64): float64 # Elastic easing: an exponentially growing sine wave, overshooting like a spring
-Easing.back(t: float64): float64 # Back easing: pulls back slightly before moving forward
-Easing.bounce(t: float64): float64 # Bounce easing: bounces like a ball dropped to the ground
-in(ease(ratio: float64): float64, ratio: float64): float64 # ease in, ex: Easing.elastic.in(t)
-out(ease(ratio: float64): float64, ratio: float64): float64 # ease out, ex: Easing.elastic.out(t)
-inOut(ease(ratio: float64): float64, ratio: float64): float64 # ease in and out, ex: Easing.elastic.inOut(t)
-outIn(ease(ratio: float64): float64, ratio: float64): float64 # ease out and in, ex: Easing.elastic.outIn(t)
+EasingFunction
+EasingFunction.linear(t: float64): float64
+EasingFunction.quad(t: float64): float64
+EasingFunction.cubic(t: float64): float64
+EasingFunction.quart(t: float64): float64
+EasingFunction.quint(t: float64): float64
+EasingFunction.expo(t: float64): float64
+EasingFunction.sine(t: float64): float64
+EasingFunction.circle(t: float64): float64
+EasingFunction.elastic(t: float64): float64
+EasingFunction.back(t: float64): float64
+EasingFunction.bounce(t: float64): float64
+Easing # Easing functions map an input of [0, 1) usually to [0, 1) with an acceleration\n- `linear`: returns `t` unchanged\n- `quad`: quadratic easing `t^2`\n- `cubic`: cubic easing `t^3`\n- `quart`: quartic easing `t^4`\n- `quint`: quintic easing `t^5`\n- `expo`: exponential easing `2^(10 * (t - 1))`\n- `sine`: sinusoidal easing `1 - cos(t * pi / 2)`\n- `circle`: circular easing `1 - sqrt(1 - t^2)`\n- `elastic`: an exponentially growing sine wave, overshooting like a spring\n- `back`: pulls back slightly before moving forward\n- `bounce`: bounces like a ball dropped to the ground
+Easing.length # @builtin
+Easing.linear: Easing # linear
+Easing.quad: Easing # quad
+Easing.cubic: Easing # cubic
+Easing.quart: Easing # quart
+Easing.quint: Easing # quint
+Easing.expo: Easing # expo
+Easing.sine: Easing # sine
+Easing.circle: Easing # circle
+Easing.elastic: Easing # elastic
+Easing.back: Easing # back
+Easing.bounce: Easing # bounce
+in(ease: Easing, ratio: float64): float64 # ease in, ex: Easing.elastic.in(t)
+out(ease: Easing, ratio: float64): float64 # ease out, ex: Easing.elastic.out(t)
+inOut(ease: Easing, ratio: float64): float64 # ease in and out, ex: Easing.elastic.inOut(t)
+outIn(ease: Easing, ratio: float64): float64 # ease out and in, ex: Easing.elastic.outIn(t)
 scalar
 Polynomial # Polynomial with `float64` coefficients, the coefficient at index `i` belongs to the term of degree `i`
 Polynomial.coefficients
@@ -1847,6 +1865,7 @@ TouchEvent.isLongPress(event: TouchEvent): bool # Checks whether the event is a 
 TouchEvent.isPress(event: TouchEvent, button: int32): bool # Checks whether the event is a press event of the given `button`
 View # View is the base class of all user interface elements.\n * it has width and height, forming a rectangular shape on screen.\n * on its own a view has no position, it must be positioned in a layout.
 View.State # State of the view used for drawing, and returned from event handlers
+View.State.length # @builtin
 View.State.ignored
 View.State.hovered
 View.State.focused

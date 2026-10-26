@@ -266,6 +266,7 @@ void print_log(rtContext ctx, raiseLevel level, const char *file, int line, stru
 #define WARN_USE_BLOCK_STATEMENT "statement should be a block statement {%t}"
 
 // Type checker errors; todo: move to `typeCheck.c`
+#define ERR_ENUM_NAME_UNDEFINED "`%s` is not a value of `%T`"
 #define ERR_DECLARATION_COMPLEX "declaration too complex: `%T`"
 #define ERR_DECLARATION_REDEFINED "redefinition of `%T`"
 #define ERR_UNDEFINED_DECLARATION "reference `%t` is not defined"
@@ -281,6 +282,7 @@ void print_log(rtContext ctx, raiseLevel level, const char *file, int line, stru
 #define ERR_UNDEFINED_INITIALIZER "undefined initializer requires `...?`: use `{...?}`"
 #define ERR_INVALID_VALUE_ASSIGN "invalid assignment: `%T` := `%t`"
 #define ERR_INVALID_CONST_ASSIGN "constants can not be assigned `%t`"
+#define ERR_INVALID_CONST_STORE "can not write to read only memory: @%06x"
 #define ERR_INVALID_CONST_EXPR "constant expression expected, got: `%t`"
 #define ERR_INVALID_DECLARATION "invalid declaration: `%s`"
 #define ERR_INVALID_FIELD_ACCESS "object reference is required to access the member `%T`"

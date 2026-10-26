@@ -29,8 +29,10 @@ case opc_nfc: {
 	*((size_t*) &args.argc) = vm_stk_align * nfc->in;
 
 	TRACE(nfc->sym->offs, 1);
-	STOP(error_libc, nfc->call(&args));
+	vmError nfcError = nfc->call(&args);
 	TRACE(nfc->sym->offs, -1);
+	execError = nfcError;
+	STOP(error_libc, execError != noError);
 	STOP(stop_vm, ip->rel == 0);			// Halt();
 #endif
 	NEXT(4, nfc->out - nfc->in, nfc->in);

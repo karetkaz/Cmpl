@@ -1,0 +1,37 @@
+#!/usr/bin/env -S ${CMPL_HOME}/extras/CmplDiffTest.sh
+
+inline "../decl.enum.cmpl";
+
+DeclEnumColor declEnumBad = 2;           // error: enum variable can be assigned only from a value of the enumeration
+DeclEnumColor declEnumNull = null;       // error: enum variable can not be null
+DeclEnumColor declEnumUninit;            // error: enum variable must be initialized
+declEnumC1 = 2;                          // error: enum variable can be assigned only from a value of the enumeration
+
+DeclEnumStatus declEnumBadName = DeclEnumStatus["Moved"]; // error: `Moved` is not a value of `DeclEnumStatus`
+
+declEnumOp.precedence = 3;               // error: values of an enumeration are constants
+DeclEnumOp.Add.precedence = 0;          // error: values of an enumeration are constants
+DeclEnumOp["Add"].precedence = 0;       // error: values of an enumeration are constants
+DeclEnumOp[0].precedence = 0;           // error: values of an enumeration are constants
+
+DeclEnumScale declEnumBadScale = declEnumHalf;           // error: enum variable can be assigned only from a value of the enumeration
+
+DeclEnumRgb.Red.g = 255;                 // error: values of an enumeration are constants
+
+declEnumShape.sides = 5;                 // error: values of an enumeration are constants
+
+/* - expected output:
+decl.enum.cmpl:5: error: invalid initialization: `2`
+decl.enum.cmpl:6: error: invalid initialization: `null`
+decl.enum.cmpl:8: error: invalid assignment: `DeclEnumColor` := `declEnumC1 := 2`
+decl.enum.cmpl:8: error: can not type check expression: `declEnumC1 := 2`
+decl.enum.cmpl:10: error: invalid initialization: `DeclEnumStatus["Moved"]`
+decl.enum.cmpl:10: error: `Moved` is not a value of `DeclEnumStatus`
+decl.enum.cmpl:12: error: constants can not be assigned `declEnumOp.precedence := 3`
+decl.enum.cmpl:13: error: constants can not be assigned `DeclEnumOp.Add.precedence := 0`
+decl.enum.cmpl:14: error: constants can not be assigned `DeclEnumOp.Add.precedence := 0`
+decl.enum.cmpl:15: error: constants can not be assigned `(.values[0]).precedence := 0`
+decl.enum.cmpl:17: error: invalid initialization: `declEnumHalf`
+decl.enum.cmpl:19: error: constants can not be assigned `DeclEnumRgb.Red.g := 255`
+decl.enum.cmpl:21: error: constants can not be assigned `declEnumShape.sides := 5`
+*/

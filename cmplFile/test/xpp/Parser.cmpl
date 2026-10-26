@@ -1,0 +1,186 @@
+inline "./Lexer.cmpl";
+/**
+ * Parser provides functionality to build the abstract syntax tree (AST).
+ * It uses the `Lexer` to read and tokenize the input.
+ * It uses the precedence climbing algorithm to build up the tree.
+ * @see https://eli.thegreenplace.net/2012/08/02/parsing-expressions-by-precedence-climbing
+ */
+static struct Parser {
+	/**
+	 * Represents a node in the abstract syntax tree.
+	 * Each node contains details about its token (kind, text, position), and links to its left and right child nodes.
+	 */
+	struct Node: object {
+		/// Kind of the node.
+		Lexer.Token token;
+
+		/**
+		 * Position of the token in the input.
+		 * Used mainly for error reporting.
+		 */
+		int32 position;
+
+		/// Text value of the node.
+		char text![];
+
+		/// Link to the left child.
+		Node left = null;
+
+		/// Link to the right child.
+		Node right = null;
+
+		/**
+		 * Report an error and abort the execution, including the token, the position and the text of the node.
+		 *
+		 * @param message A descriptive error message indicating the nature of the error.
+		 */
+		static void error(Node this, char message[*]) {
+			Lexer.Token token = this.token;
+			char text[] = this.text;
+			int32 position = this.position;
+			abort(message, token, text, position);
+		}
+	}
+
+	/**
+	 * Constructs a Node with the specified token, position, and text.
+	 *
+	 * @param token the token associated with this node
+	 * @param position the position of the token in the input
+	 * @param text the text value of this node
+	 */
+	Node Node(Lexer.Token token, int32 position, char text![]) {
+		return {
+			token: token,
+			position: position,
+			text: text,
+		};
+	}
+
+	// forward declaration, `unary` and `binary` are mutually recursive
+	Node binary(Lexer lexer!, int32 minPrecedence);
+
+	/**
+	 * Parses unary expressions from the input provided by the lexer. It evaluates tokens
+	 * representing unary operators, values, functions, or indexed elements and creates
+	 * corresponding abstract syntax tree nodes.
+	 *
+	 * @param lexer The lexer instance that tokenizes the input stream for parsing.
+	 * @return A node representing the parsed unary expression or structure in the abstract syntax tree.
+	 */
+	Node unary(Lexer lexer&) {
+		Lexer.Token token = lexer.nextToken();
+		if (token == Lexer.Token.Value) {
+			return Node(token, lexer.getPosition(), lexer.getText());
+		}
+
+		if (token == Lexer.Token.Fun) {
+			int32 position = lexer.getPosition();
+			if (lexer.nextToken() == Lexer.Token.RParen) {
+				// allow empty list arguments: '(' ')'
+				return Node(token, position, token.text);
+			}
+
+			lexer.backToken();
+			Node fun = Node(token, position, token.text);
+			fun.right = binary(lexer, 0);
+			token = lexer.nextToken();
+			if (token != Lexer.Token.RParen) {
+				lexer.error("Right parenthesis expected, got", token);
+			}
+			return fun;
+		}
+
+		if (token == Lexer.Token.Idx) {
+			Node idx = Node(token, lexer.getPosition(), token.text);
+			idx.right = binary(lexer, 0);
+			token = lexer.nextToken();
+			if (token != Lexer.Token.RBracket) {
+				lexer.error("Right bracket expected, got", token);
+			}
+			return idx;
+		}
+
+		if (Lexer.getUnary(token) == Lexer.Token.Undefined) {
+			lexer.error("Unary operator expected", token);
+		}
+
+		Node node = Node(Lexer.getUnary(token), lexer.getPosition(), token.text);
+		node.right = unary(&lexer);
+		return node;
+	}
+
+	/**
+	 * Parses binary expressions from the input provided by the lexer.
+	 * This method handles tokens representing binary operators and constructs
+	 * the corresponding abstract syntax tree nodes based on operator precedence
+	 * and associative rules.
+	 *
+	 * @param lexer The lexer instance that tokenizes the input stream for parsing.
+	 * @param minPrecedence The minimum operator precedence allowed for this parsing.
+	 *                       Operators with precedence below this value will not be parsed.
+	 * @return A node representing the parsed binary expression or structure in the abstract syntax tree.
+	 */
+	Node binary(Lexer lexer&, int32 minPrecedence) {
+		Node root = unary(&lexer);
+		for (lexer.hasNext()) {
+			Lexer.Token token = lexer.nextToken();
+			if (token == Lexer.Token.RParen || token == Lexer.Token.RBracket || token == Lexer.Token.Undefined) {
+				// stop parsing
+				lexer.backToken();
+				return root;
+			}
+
+			if (token == Lexer.Token.Fun || token == Lexer.Token.Idx) {
+				lexer.backToken();
+				Node node = unary(&lexer);
+				node.left = root;
+				root = node;
+				continue;
+			}
+
+			if (!Lexer.isBinaryOperator(token)) {
+				lexer.error("Binary operator expected, got", token);
+			}
+
+			if (token.precedence >= root.token.precedence && Lexer.isUnaryOperator(root.token)) {
+				if (token.precedence > root.token.precedence || token.right2left) {
+					lexer.error("Precedence error, consider using parenthesis around", token);
+				}
+			}
+
+			if (token.precedence <= minPrecedence) {
+				if (token.precedence < minPrecedence) {
+					lexer.backToken();
+					break;
+				}
+				if (!token.right2left) {
+					lexer.backToken();
+					break;
+				}
+			}
+
+			Node node = Node(token, lexer.getPosition(), token.text);
+			node.right = binary(&lexer, token.precedence);
+			node.left = root;
+			root = node;
+		}
+
+		return root;
+	}
+
+	/**
+	 * Parses the given expression string and generates an abstract syntax tree.
+	 *
+	 * @param expression The input expression in string format to be parsed.
+	 * @return The root node of the resulting abstract syntax tree.
+	 */
+	Node parse(char expression![]) {
+		Lexer lexer = Lexer(expression);
+		Node node = binary(&lexer, 0);
+		if (lexer.hasNext()) {
+			lexer.error("End of input expected, got", lexer.nextToken());
+		}
+		return node;
+	}
+}

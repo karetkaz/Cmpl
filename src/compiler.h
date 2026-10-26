@@ -9,6 +9,7 @@
 
 extern const char * const type_doc_builtin;
 extern const char * const doc_tag_inline;      // ".doc.inline": doc placeholder before `inline "x.cmpl";`
+extern const char * const enum_tag_values;     // ".values": static array with the values of an enumeration
 extern const char * const doc_tag_statement;   // ".doc.statement": doc placeholder before any other unconsumed statement
 extern const char * const type_fmt_signed32;
 extern const char * const type_fmt_signed64;
@@ -116,6 +117,8 @@ struct ccContextRec {
 	symn libc_try;        // recover(pointer args, void action(pointer args));
 	symn libc_mem;        // pointer.alloc(pointer old, int size);
 	symn libc_new;        // object.create(typename type);
+	symn libc_enm;        // .enumLookup(typename type, char name[], bool required);
+	symn libc_ini;        // object.init(typename type, pointer memory);
 };
 
 /**

@@ -447,6 +447,10 @@ static ccKind genIndirection(ccContext ctx, symn variable, ccKind get, int isInd
 				cast = CAST_val;
 			}
 			type = variable;
+			if (isIndex && isEnumType(type)) {
+				// element of the values of an enumeration: `Enum[i]`
+				type = type->type;
+			}
 			break;
 
 		case KIND_var:
@@ -586,6 +590,17 @@ static ccKind genVariable(ccContext ctx, symn variable, ccKind get, astn ast) {
 			return genAst(ctx, variable->init, get);
 
 		case KIND_typ:
+			if (get == CAST_arr && isEnumType(variable)) {
+				// an enumeration is an array of its values: `int values[] = Enum;`
+				symn values = enumValues(ctx, variable);
+				if (values != NULL) {
+					return genVariable(ctx, values, get, ast);
+				}
+			}
+			// typename is by reference
+			got = CAST_ptr;
+			break;
+
 		case KIND_fun:
 			// typename is by reference
 			got = CAST_ptr;
@@ -1052,6 +1067,8 @@ static ccKind genCall(ccContext ctx, astn ast, ccKind get) {
 
 	const ccKind resultCast = refCast(function->params->type);
 	const size_t resultOffs = stkOffset(rt, function->params->size);
+	// values of a function enumeration are called by reference, not expanded: `Easing.quad(t)`
+	const int expand = isInline(function) && function->params != enumSignature(function->type);
 	struct {
 		struct symNode var;
 		struct astNode ast;
@@ -1291,12 +1308,12 @@ static ccKind genCall(ccContext ctx, astn ast, ccKind get) {
 			}
 		}
 
-		if (isInline(function)) {
+		if (expand) {
 			prm->offs = locals + offs;
 		}
 	}
 
-	if (isInline(function)) {
+	if (expand) {
 		// generate inline expression
 		if (!genAst(ctx, function->init, resultCast)) {
 			dbgTraceAst(function->init);
@@ -2641,6 +2658,42 @@ static ccKind genAst(ccContext ctx, astn ast, ccKind get) {
 	return got;
 }
 
+/** Reserve the memory for the object values of an enumeration, after the table of the values.
+ * The instances are created by the initializer of the table: `.values[i] = object.init(type, memory)`.
+ * @param ctx Compiler context.
+ * @param init Initializer statements of the table.
+ */
+static void enumObjects(ccContext ctx, astn init) {
+	rtContext rt = ctx->rt;
+	if (init == NULL || init->kind != STMT_beg) {
+		return;
+	}
+	for (astn stmt = init->stmt.stmt; stmt != NULL; stmt = stmt->next) {
+		if (stmt->kind == STMT_beg) {
+			enumObjects(ctx, stmt);
+			continue;
+		}
+		astn call = stmt->kind == STMT_end ? stmt->stmt.stmt : NULL;
+		if (call == NULL || call->kind != INIT_set || (call = call->op.rhso) == NULL) {
+			continue;
+		}
+		if (call->kind != OPER_fnc || call->op.lhso == NULL || linkOf(call->op.lhso, 0) != ctx->libc_ini) {
+			continue;
+		}
+		// `object.init(type, memory)`
+		astn args = call->op.rhso;
+		symn type = linkOf(args->op.lhso, 1);
+		astn memory = args->op.rhso;
+		if (memory->opc.args == 0) {
+			// all the types are complete, the instance can be an extension of the base type
+			dieif(type == NULL || type->size < vm_ref_size, ERR_INTERNAL_ERROR);
+			rt->_beg = padPointer(rt->_beg, vm_mem_align);
+			memory->opc.args = vmOffset(rt, rt->_beg);
+			rt->_beg += type->size;
+		}
+	}
+}
+
 int ccGenCode(ccContext ctx, int debug) {
 	rtContext rt = ctx->rt;
 
@@ -2702,8 +2755,38 @@ int ccGenCode(ccContext ctx, int debug) {
 		return -2;
 	}
 
+	// values of enumerations are in the read only memory, initialized when the code is generated
+	for (symn var = ctx->global; var; var = var->global) {
+		if (!isEnumTable(var)) {
+			continue;
+		}
+
+		// all the types are complete, compute the size of the table
+		symn array = var->type;
+		struct astNode length;
+		if (array->fields == NULL || eval(ctx, &length, array->fields->init) != CAST_i64) {
+			fatal(ERR_INTERNAL_ERROR);
+			return -1;
+		}
+		array->size = intValue(&length) * inlineSize(array->type);
+		var->size = array->size;
+		dieif(var->size <= 0, "Error `%T` size: %d", var, var->size);
+
+		rt->_beg = padPointer(rt->_beg, vm_mem_align);
+		var->offs = vmOffset(rt, rt->_beg);
+		rt->_beg += var->size;
+		enumObjects(ctx, var->init);
+
+		if (rt->_beg >= rt->_end) {
+			error(rt, var->file, var->line, ERR_MEMORY_OVERRUN);
+			return -3;
+		}
+		dbgInfo("Enum `%T` offs: %d, size: %d", var, var->offs, var->size);
+	}
+
 	//~ read only memory ends here.
 	//~ strings, types, add(constants, functions, enums, ...)
+	rt->_beg = padPointer(rt->_beg, vm_mem_align);
 	rt->vm.ro = emit(rt, markIP);
 	rt->vm.cs = rt->vm.ds = 0;
 
@@ -2724,6 +2807,12 @@ int ccGenCode(ccContext ctx, int debug) {
 
 		if (!isStatic(var)) {
 			// exclude non static variables
+			continue;
+		}
+
+		if (isEnumTable(var)) {
+			// values of enumerations are in the read only memory
+			dieif(var->offs == 0, ERR_INTERNAL_ERROR);
 			continue;
 		}
 
@@ -2849,6 +2938,49 @@ int ccGenCode(ccContext ctx, int debug) {
 		dbgInfo("Global `%T` offs: %d, size: %d", var, var->offs, var->size);
 	}
 
+	// initialize the values of the enumerations: generate, execute, then discard the initializer
+	rt->main->fields = ctx->global;
+	for (symn var = ctx->global; var; var = var->global) {
+		if (!isEnumTable(var)) {
+			continue;
+		}
+		int errors = rt->errors;
+		size_t readOnly = rt->vm.ro;
+		size_t pc = rt->vm.pc, px = rt->vm.px, ss = rt->vm.ss;
+		size_t dbgStmt = rt->dbg ? rt->dbg->statements.cnt : 0;
+
+		rt->_beg = padPointer(rt->_beg, vm_mem_align);
+		size_t begin = emit(rt, markIP);
+		rt->main->offs = begin;
+		fixJump(rt, 0, begin, 0);
+
+		// the values can be written only by the initializer, the previous enumerations are read only
+		rt->vm.ro = var->offs;
+		if (!genDeclaration(ctx, var, CAST_vid)) {
+			if (errors == rt->errors) {
+				error(rt, var->file, var->line, ERR_EMIT_VARIABLE, var);
+			}
+			dbgTraceAst(var->tag);
+			return -4;
+		}
+		addDbgStatement(rt, begin, emit(rt, markIP), var->tag);
+		rt->vm.px = emitInt(rt, opc_nfc, 0);
+		vmError error = evaluate(rt, begin);
+
+		rt->_beg = vmPointer(rt, begin);
+		rt->vm.ro = readOnly;
+		rt->vm.pc = pc;
+		rt->vm.px = px;
+		rt->vm.ss = ss;
+		if (rt->dbg != NULL) {
+			rt->dbg->statements.cnt = dbgStmt;
+		}
+		if (error != noError) {
+			error(rt, var->file, var->line, ERR_EMIT_VARIABLE, var);
+			return -4;
+		}
+	}
+
 	size_t dbgStmt = rt->dbg ? rt->dbg->statements.cnt : 0;
 	rt->main->offs = emit(rt, markIP);
 	if (ctx->root != NULL) {
@@ -2859,7 +2991,7 @@ int ccGenCode(ccContext ctx, int debug) {
 
 		// generate static variable initializations
 		for (symn var = ctx->global; var; var = var->global) {
-			if (!isVariable(var)) {
+			if (!isVariable(var) || isEnumTable(var)) {
 				continue;
 			}
 			int errors = rt->errors;

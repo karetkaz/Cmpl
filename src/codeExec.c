@@ -189,7 +189,10 @@ static vmError exec(vmContext pu, const void *extra) {
 					goto dbg_stop_vm;
 
 				dbg_error_libc:
-					execError = nativeCallError;
+					// keep the error code returned by the native function
+					if (execError == noError) {
+						execError = nativeCallError;
+					}
 					goto dbg_stop_vm;
 
 				#define NEXT(__IP, __SP, __CHK) pu->sp -= (__SP); pu->ip += (__IP);
@@ -240,7 +243,10 @@ static vmError exec(vmContext pu, const void *extra) {
 				goto stop_vm;
 
 			error_libc:
-				execError = nativeCallError;
+				// keep the error code returned by the native function
+				if (execError == noError) {
+					execError = nativeCallError;
+				}
 				goto stop_vm;
 
 			#define NEXT(__IP, __SP, __CHK) { pu->sp -= (__SP); pu->ip += (__IP); }
@@ -306,6 +312,38 @@ vmError invoke(nfcContext ctx, symn fun, void *res, void *args, const void *extr
 	}
 	return result;
 }
+
+vmError evaluate(rtContext ctx, size_t offs) {
+	// the compiler is still alive, use the memory between the generated code and the compiler
+	memptr end = ctx->_end;
+	memptr beg = padPointer(ctx->_beg, vm_mem_align);
+	if (beg + 64 * vm_stk_align >= end) {
+		fatal(ERR_INTERNAL_ERROR": memory overrun");
+		return illegalState;
+	}
+
+	// first half is for the heap, second half is for the stack
+	void *heap = ctx->vm.heap;
+	vmContext cell = ctx->vm.vm;
+	struct vmContextRec vm = {
+		.rt = ctx,
+		.ip = vmPointer(ctx, offs),
+		.bp = padPointer(beg + (end - beg) / 2, vm_stk_align),
+		.fun = ctx->main,
+	};
+	vm.ss = (end - vm.bp) / vm_stk_align * vm_stk_align;
+	vm.sp = (stkptr)(vm.bp + vm.ss);
+
+	ctx->_end = vm.bp;
+	ctx->vm.heap = NULL;
+	ctx->vm.vm = &vm;
+	vmError result = exec(&vm, NULL);
+	ctx->vm.vm = cell;
+	ctx->vm.heap = heap;
+	ctx->_end = end;
+	return result;
+}
+
 vmError execute(rtContext ctx, const void *extra) {
 	// invalidate compiler, release the malloc allocated buffers before losing them
 	if (ctx->cc != NULL) {

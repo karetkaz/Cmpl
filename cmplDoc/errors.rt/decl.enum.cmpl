@@ -1,0 +1,30 @@
+inline "../decl.enum.cmpl";
+
+// the values of an enumeration are stored in read only memory, each write aborts the execution of the function
+
+void declEnumWriteRecord(pointer args) {
+	DeclEnumOpInfo values[] = DeclEnumOp;
+	values[0].precedence = 0;                // runtime error: invalid memory access
+}
+
+void declEnumWriteObject(pointer args) {
+	DeclEnumShape values[] = DeclEnumShapes;
+	values[0].sides = 5;                     // runtime error: invalid memory access
+}
+
+void declEnumDestroyObject(pointer args) {
+	object.destroy(DeclEnumShapes.Box);      // runtime error: invalid memory access
+}
+
+int declEnumErr1 = recover(null, declEnumWriteRecord);
+int declEnumErr2 = recover(null, declEnumWriteObject);
+int declEnumErr3 = recover(null, declEnumDestroyObject);
+
+assert(declEnumErr1 == recover.illegalMemoryAccess);
+assert(declEnumErr2 == recover.illegalMemoryAccess);
+assert(declEnumErr3 == recover.illegalMemoryAccess);
+
+// the values are unchanged
+assertEq(12, declEnumOps[0].precedence);
+assertEq(3, declEnumShapes[0].sides);
+assert(object.type(declEnumShape) == DeclEnumBox);

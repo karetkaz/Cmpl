@@ -130,59 +130,102 @@ for (int i = 0; i < arrayInit.length; i += 1) {
 	assert(expected == nthSlice(i, sliceInitFixed));
 }
 
-/* TODO: Dynamically allocate the array on the heap, and initialize all its elements
-int a[n] = {*: 4};
-=> {
-	a = {size: n, data: malloc(n * sizeof(int));}
-	static for (int i = 0; i < a.length; ++i) {
-		a[i] = 4;
-	}
-}*/
-
-
-/* TODO: Initialize all elements of an array with a default value
-int a[100] = {*: 4};
-=> {
-	static for (int i = 0; i < a.length; ++i) {
-		a[i] = 4;
-	}
-}*/
-
-/* TODO: Initialize the first elements with the given values and the rest with a default value
-int a[100] = {1, 2, 3, *: 64};
-=> {
-	a[0] = 1;
-	a[1] = 2;
-	a[2] = 3;
-	static for (int i = 3; i < a.length; ++i) {
-		a[i] = 64;
-	}
-}*/
-
-/* TODO: Initialize all elements of an array with a default value, then override some of them
-char xmlEscape[255][*] = {
-	*: null;
-	'"': "&quot;";
-	'\'': "&apos;";
-	'<': "&lt;";
-	'>': "&gt;";
-	'&': "&amp;";
+// todo: make this a !# test
+char xmlEscape[256][] = {
+	... {null},
+	'"': "&quot;",
+	'\'': "&apos;",
+	'<': "&lt;",
+	'>': "&gt;",
+	'&': "&amp;",
 };
-=> {
-	for (int i = 0; i < xmlEscape.length; ++i) {
-		xmlEscape[i] = null;
-	}
-	xmlEscape['"'] = "&quot;";
-	xmlEscape['\''] = "&apos;";
-	xmlEscape['<'] = "&lt;";
-	xmlEscape['>'] = "&gt;";
-	xmlEscape['&'] = "&amp;";
-}*/
 
-/* TODO: Initialize all elements of an array with a generator value
-int a[100] = {*: mul(*, 2)};
-=> {
-	static for (int i = 0; i < a.length; ++i) {
-		a[i] = mul(i, 2);
+for (int i = 0; i < xmlEscape.length; i += 1) {
+	struct Info {
+		char chr;
+		char str[];
 	}
-}*/
+	Info info = {chr: i, str: xmlEscape[i]};
+	debug("xmlEscape", i, info.chr, info.str);
+}
+
+//
+// initialize fixed size arrays with default, fill, zero and copy initializers
+//
+
+// fill the stack with non zero values, to detect uninitialized elements
+void dirtyStack() {
+	float64 junk[64] = {...{7}};
+}
+
+void testArrayInitDefault() {
+	struct Point {
+		int x = 3;
+		float64 y = 1.5;
+	}
+
+	integer arrDefault[5] = {};
+	float64 arrDefaultFlt[5] = {};
+	Point arrDefaultRec[3] = {};
+	for (int i = 0; i < arrDefault.length; i += 1) {
+		assertEq(0, arrDefault[i]);
+		assertEq(0., arrDefaultFlt[i]);
+	}
+	for (int i = 0; i < arrDefaultRec.length; i += 1) {
+		assertEq(3, arrDefaultRec[i].x);
+		assertEq(1.5, arrDefaultRec[i].y);
+	}
+}
+
+void testArrayInitNested() {
+	struct Point {
+		int x = 3;
+		float64 y = 1.5;
+	}
+
+	integer matDefault[2][3] = {};
+	integer matFillDefault[2][3] = {...{}};
+	integer matZero[2][3] = {...0};
+	integer matFillRow[2][3] = {...{4, 5, 6}};
+	integer matFillValue[2][3] = {...{...{9}}};
+	integer matCopy[2][3] = {...matFillRow};
+	integer matCopyOverwrite[2][3] = {...matFillRow, 1: {7, 8, 9}};
+	integer cubeDefault[2][3][4] = {};
+	integer cubeFill[2][3][4] = {...{...{...{5}, 3: 1}}};
+	integer cubeCopy[2][3][4] = {...cubeFill};
+	Point matDefaultRec[2][2] = {};
+
+	for (int i = 0; i < 2; i += 1) {
+		for (int j = 0; j < 3; j += 1) {
+			assertEq(0, matDefault[i][j]);
+			assertEq(0, matFillDefault[i][j]);
+			assertEq(0, matZero[i][j]);
+			assertEq(4 + j, matFillRow[i][j]);
+			assertEq(9, matFillValue[i][j]);
+			assertEq(4 + j, matCopy[i][j]);
+			assertEq(i == 1 ? 7 + j : 4 + j, matCopyOverwrite[i][j]);
+			for (int k = 0; k < 4; k += 1) {
+				assertEq(0, cubeDefault[i][j][k]);
+				assertEq(k == 3 ? 1 : 5, cubeFill[i][j][k]);
+				assertEq(k == 3 ? 1 : 5, cubeCopy[i][j][k]);
+			}
+		}
+		for (int j = 0; j < 2; j += 1) {
+			assertEq(3, matDefaultRec[i][j].x);
+			assertEq(1.5, matDefaultRec[i][j].y);
+		}
+	}
+}
+
+dirtyStack();
+testArrayInitDefault();
+dirtyStack();
+testArrayInitNested();
+
+// global multidimensional arrays
+integer matGlobalDefault[2][3] = {};
+integer matGlobalFill[2][3] = {...{1, 2, 3}};
+integer matGlobalCopy[2][3] = {...matGlobalFill};
+assertEq(0, matGlobalDefault[1][2]);
+assertEq(3, matGlobalFill[1][2]);
+assertEq(2, matGlobalCopy[1][1]);

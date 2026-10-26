@@ -768,7 +768,9 @@ static void printArray(FILE *out, const char **esc, symn sym, dmpMode mode) {
 	for (; sym != NULL && isArrayType(sym); sym = sym->type) {
 		symn length = sym->fields;
 		if (length != NULL && isStatic(length)) {
-			printFmt(out, esc, "[%d]", sym->size / sym->type->size);
+			// elements of reference types are stored as references
+			size_t step = isFixedSizeArray(sym->type) ? sym->type->size : refSize(sym->type);
+			printFmt(out, esc, "[%d]", sym->size / step);
 		}
 		else if (length != NULL) {
 			printFmt(out, esc, "[]");
@@ -847,7 +849,8 @@ void printSym(FILE *out, const char **esc, symn sym, dmpMode mode, int indent) {
 		case KIND_fun:
 		case KIND_var: {
 			symn type = sym->type;
-			if (pr_args && sym->params != NULL) {
+			// values and variables of a function enumeration are printed with their type: `ease: Easing`
+			if (pr_args && sym->params != NULL && sym->params != enumSignature(type)) {
 				symn args = sym->params;
 				if (!pr_result) {
 					// skip result parameter
@@ -1695,6 +1698,12 @@ static void printValue(FILE *out, const char **esc, rtContext ctx, symn var, vmV
 	else if (indent > maxLogItems) {
 		printFmt(out, esc, "...");
 	}
+	else if (typCast == CAST_enm && typ->type->params != NULL) {
+		// the value of a function enumeration is the function
+		size_t offs = vmOffset(ctx, data);
+		symn sym = rtLookup(ctx, offs, 0);
+		printOfs(out, esc, ctx, sym, offs, (mode | prSymQual) & ~prSymType);
+	}
 	else if (typCast == CAST_enm) {
 		printValue(out, esc, ctx, typ->type, val, &node, mode & ~(prSymQual | prSymType), -indent);
 	}
@@ -1750,7 +1759,9 @@ static void printValue(FILE *out, const char **esc, rtContext ctx, symn var, vmV
 			unsigned minified = mode & prMinified;
 			if (lenField && isStatic(lenField)) {
 				// fixed size array
-				step = typ->type->size;
+				if (isFixedSizeArray(typ->type)) {
+					step = typ->type->size;
+				}
 				length = typ->size / step;
 			}
 			else if (lenField) {

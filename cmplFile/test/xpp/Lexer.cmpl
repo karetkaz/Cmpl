@@ -1,0 +1,310 @@
+/**
+ * Lexer provides functionality to tokenize an input string based on predefined token rules.
+ * The Lexer identifies tokens, their type, and their positions within the input.
+ * It uses a set of delimiters and token definitions to parse the input efficiently.
+ */
+struct Lexer {
+
+	/// Properties of a token: precedence, associativity and text.
+	struct TokenInfo {
+		/**
+		 * Operator precedence level
+		 * multiply is greater than addition,
+		 * so: 3 + 4 * 5 == (3 + (4 * 5))
+		 */
+		int32 precedence;
+
+		/**
+		 * Operator associativity left to right or right to left
+		 * ex: 1 + 2 + 3 => ((1 + 2) + 3)
+		 * but: a = b = c => (a = (b = c))
+		 */
+		bool right2left;
+
+		/// Text representation of the token.
+		char text![];
+	}
+
+	/// The Token enum represents various types of tokens, operators, and symbols that can be used during parsing.
+	enum Token: TokenInfo {
+		Fun: { precedence: 15, right2left: false, text: "(" },
+		Idx: { precedence: 15, right2left: false, text: "[" },
+
+		Pos: { precedence: 14, right2left: true, text: "+" },
+		Neg: { precedence: 14, right2left: true, text: "-" },
+		Cmt: { precedence: 14, right2left: true, text: "~" },
+		Not: { precedence: 14, right2left: true, text: "!" },
+
+		Pow: { precedence: 14, right2left: true, text: "**" },
+
+		Mul: { precedence: 13, right2left: false, text: "*" },
+		Div: { precedence: 13, right2left: false, text: "/" },
+		Rem: { precedence: 13, right2left: false, text: "%" },
+
+		Add: { precedence: 12, right2left: false, text: "+" },
+		Sub: { precedence: 12, right2left: false, text: "-" },
+
+		Shl: { precedence: 11, right2left: false, text: "<<" },
+		Shr: { precedence: 11, right2left: false, text: ">>>" },
+		Sar: { precedence: 11, right2left: false, text: ">>" },
+
+		Lt: { precedence: 10, right2left: false, text: "<" },
+		Leq: { precedence: 10, right2left: false, text: "<=" },
+		Gt: { precedence: 10, right2left: false, text: ">" },
+		Geq: { precedence: 10, right2left: false, text: ">=" },
+
+		Eq: { precedence: 9, right2left: false, text: "==" },
+		Neq: { precedence: 9, right2left: false, text: "<>" },
+
+		And: { precedence: 8, right2left: false, text: "&" },
+		Xor: { precedence: 7, right2left: false, text: "^" },
+		Ior: { precedence: 6, right2left: false, text: "|" },
+
+		All: { precedence: 5, right2left: false, text: "&&" },
+		Any: { precedence: 4, right2left: false, text: "||" },
+
+		Chk: { precedence: 3, right2left: true, text: "?" },
+		Sel: { precedence: 3, right2left: true, text: ":" },
+
+		Set: { precedence: 2, right2left: true, text: "=" },
+		SetAdd: { precedence: 2, right2left: true, text: "+=" },
+		SetSub: { precedence: 2, right2left: true, text: "-=" },
+		SetMul: { precedence: 2, right2left: true, text: "*=" },
+		SetDiv: { precedence: 2, right2left: true, text: "/=" },
+		SetRem: { precedence: 2, right2left: true, text: "%=" },
+
+		Coma: { precedence: 1, right2left: false, text: "," },
+
+		Value: { precedence: 0, right2left: false, text: "" },
+		RParen: { precedence: 0, right2left: false, text: ")" },
+		RBracket: { precedence: 0, right2left: false, text: "]" },
+		Undefined: { precedence: 0, right2left: false, text: "" },
+	}
+
+	/**
+	 * Determines if the current token can be used as a unary operator and returns the unary one if applicable.
+	 *
+	 * @return The unary form of the token if it exists, or `Token.Undefined`
+	 */
+	static Token getUnary(Token token) {
+		// allow some operators to behave as unary, the left branch will be null
+		if (token == Token.Neg) { // -9
+			return token;
+		}
+		if (token == Token.Pos) { // +9
+			return token;
+		}
+		if (token == Token.Cmt) { // ~9
+			return token;
+		}
+		if (token == Token.Not) { // !9
+			return token;
+		}
+
+		if (token == Token.Add) { // +9
+			return Token.Pos;
+		}
+		if (token == Token.Sub) { // -9
+			return Token.Neg;
+		}
+		return Token.Undefined;
+	}
+
+	/**
+	 * Checks if the current token is a unary operator.
+	 *
+	 * @return true if the token is a unary operator; false otherwise
+	 */
+	static bool isUnaryOperator(Token token) {
+		return token != Token.Undefined && token == getUnary(token);
+	}
+
+	/**
+	 * Checks if the current token is a binary operator.
+	 *
+	 * @return true if the token is a binary operator; false otherwise
+	 */
+	static bool isBinaryOperator(Token token) {
+		// disallow some tokens to be used as (binary) operators
+		if (token == Token.Neg || token == Token.Pos || token == Token.Cmt || token == Token.Not) {
+			return false;
+		}
+		if (token == Token.Value || token == Token.RParen || token == Token.RBracket || token == Token.Undefined) {
+			return false;
+		}
+		return true;
+	}
+
+	// contains the separator characters of tokens
+	bool delimiters[128];
+
+	// contains the input string.
+	char input![];
+
+	// slice of the current token.
+	int32 previous = 0;
+	int32 start = 0;
+	int32 end = 0;
+
+	/// Check if the given character is a whitespace character.
+	static bool isWhitespace(char chr) {
+		return chr == ' ' || (chr >= '\t' && chr <= '\r') || (chr >= '\x1c' && chr <= '\x1f');
+	}
+
+	/// Check if the text of the input starts with the given text at the given position.
+	static bool startsWith(Lexer this&, char text[], int32 position) {
+		if (position + text.length > this.input.length) {
+			return false;
+		}
+		for (int i = 0; i < text.length; i += 1) {
+			if (this.input[position + i] != text[i]) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Determines if the given character is a delimiter based on the predefined set of delimiters.
+	 *
+	 * @param chr the character to evaluate
+	 * @return true if the character is a delimiter, false otherwise
+	 */
+	static bool isDelimiter(Lexer this!, char chr) {
+		return chr < this.delimiters.length && this.delimiters[chr];
+	}
+
+	/**
+	 * Get the start position of the current token.
+	 *
+	 * @return position of the current token.
+	 */
+	static int32 getPosition(Lexer this!) {
+		return this.start;
+	}
+
+	/**
+	 * Get the text of the current token.
+	 *
+	 * @return text of the current token.
+	 */
+	inline getText(Lexer this!) = this.input[this.start ... this.end];
+
+	/**
+	 * Report an error and abort the execution, including the token and the text and position of the current token.
+	 *
+	 * @param message A descriptive error message indicating the nature of the error.
+	 * @param token The token associated with the error, providing contextual information.
+	 */
+	static void error(Lexer this!, char message[*], Token token) {
+		char text[] = this.getText();
+		int32 position = this.getPosition();
+		abort(message, token, text, position);
+	}
+
+	/**
+	 * Check if the input contains unprocessed tokens.
+	 * @return true if not all tokens consumed.
+	 */
+	static bool hasNext(Lexer this!) {
+		return this.end < this.input.length;
+	}
+
+	/**
+	 * Scan and read the next token from the input.
+	 * @return next token from the input.
+	 */
+	static Token nextToken(Lexer this&) {
+		char input![] = this.input;
+
+		// skip white spaces
+		for (this.end < input.length) {
+			if (!isWhitespace(input[this.end])) {
+				break;
+			}
+			this.end += 1;
+		}
+
+		// next token starts where previous token ended.
+		this.previous = this.start;
+		this.start = this.end;
+
+		// find the next operator
+		for (this.end < input.length) {
+			if (this.isDelimiter(input[this.end])) {
+				break;
+			}
+			this.end += 1;
+		}
+
+		if (this.end > this.start) {
+			// non-delimiter chars were read
+			return Token.Value;
+		}
+
+		if (this.end >= input.length) {
+			// skip whitespaces at the end of the input
+			return Token.Undefined;
+		}
+
+		// match the longest token from the input, starting at the current position
+		Token match = Token.Undefined;
+		for (int i = 0; i < Token.length; i += 1) {
+			Token token = Token[i];
+			if (!this.startsWith(token.text, this.start)) {
+				// text must start with token text
+				continue;
+			}
+			if (match.text.length < token.text.length) {
+				// use the longest match available
+				match = token;
+			}
+			if (Token unary = getUnary(token); unary != Token.Undefined && match == unary) {
+				if (match.text.length == token.text.length) {
+					// always use the binary version
+					match = token;
+				}
+			}
+		}
+
+		if (match.text.length > 0) {
+			this.end += match.text.length;
+		} else {
+			this.end += 1;
+		}
+
+		return match;
+	}
+
+	/**
+	 * Put back the last read token to be read again by the next nextToken call.
+	 */
+	static void backToken(Lexer this&) {
+		if (this.previous == this.start) {
+			this.error("can not push back", Token.Undefined);
+		}
+		this.end = this.start;
+		this.start = this.previous;
+	}
+}
+
+/// Create a new lexer to tokenize the given input
+Lexer Lexer(char input![]) {
+	Lexer result = {
+		input: input,
+		delimiters: {...?},
+	};
+
+	// use whitespace and operator's first character as separator
+	for (int i = 0; i < result.delimiters.length; i += 1) {
+		result.delimiters[i] = Lexer.isWhitespace(i);
+	}
+
+	for (int i = 0; i < Lexer.Token.length; i += 1) {
+		char text![] = Lexer.Token[i].text;
+		if (text.length > 0) {
+			result.delimiters[text[0]] = true;
+		}
+	}
+	return result;
+}

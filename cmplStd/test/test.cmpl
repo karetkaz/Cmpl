@@ -27,7 +27,7 @@ inline "./lang/reflect.serialize.cmpl";
 // Records & Arrays
 inline "./lang/init.member.cmpl";
 inline "./lang/init.method.cmpl";
-// FIXME: inline "./lang/init.array.cmpl"?;
+inline "./lang/init.array.cmpl";
 
 inline "./lang/recUnion.cmpl";
 inline "./lang/recPacking.cmpl";

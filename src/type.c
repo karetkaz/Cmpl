@@ -420,7 +420,8 @@ symn install(ccContext ctx, const char *name, ccKind kind, size_t size, symn typ
 
 		if ((kind & MASK_kind) == KIND_typ) {
 			def->offs = vmOffset(ctx->rt, def);
-			if (type != NULL && type != ctx->type_rec) {
+			if (type != NULL && type != ctx->type_rec && (kind & MASK_cast) != CAST_enm) {
+				// an enumeration of objects is not an object type, its values are
 				int maxChain = 16;
 				symn obj = type;
 				while (obj != NULL) {
@@ -615,6 +616,18 @@ symn lookup(ccContext ctx, symn sym, astn ref, astn arguments, ccKind filter, in
 		warn(ctx->rt, ref->file, ref->line, WARN_USING_BEST_OVERLOAD, best, found);
 	}
 	return aliasOf(best);
+}
+
+symn enumValues(ccContext ctx, symn type) {
+	if (type == NULL || !isEnumType(type)) {
+		return NULL;
+	}
+	for (symn field = type->fields; field != NULL; field = field->next) {
+		if (isEnumTable(field)) {
+			return field;
+		}
+	}
+	return NULL;
 }
 
 astn castTo(ccContext ctx, astn ast, symn type) {

@@ -129,6 +129,15 @@ ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 		varType = variable;
 	}
 
+	if (valueRef != NULL && isEnumType(valueRef) && isArrayType(varType)) {
+		// an enumeration is an array of its values: `int values[] = Enum;`
+		symn values = enumValues(ctx, valueRef);
+		if (values != NULL) {
+			valType = values->type;
+			valueRef = values;
+		}
+	}
+
 	if (mode & ATTR_mut) {
 		if (valueRef != NULL && isMutable(variable) && isIndirect(variable) && !isMutable(valueRef) && isVariable(valueRef)) {
 			// disable writing to an immutable var through a mutable reference: `int a& = immutable_int;`
@@ -156,14 +165,14 @@ ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 		mode = CAST_ptr;
 	}
 
-	if (isIndirect(variable) && (valType == ctx->type_ptr || valType == ctx->type_var)) {
+	if (isIndirect(variable) && !isEnumType(varType) && (valType == ctx->type_ptr || valType == ctx->type_var)) {
 		// FIXME: pointers and variants can be assigned to any reference
 		return refCast(varType);
 	}
 
 	// functions can be assigned only if the parameter types match
 	if (variable->type == ctx->type_fun) {
-		if (valueRef == NULL || valueRef->type != ctx->type_fun) {
+		if (valueRef == NULL || (valueRef->type != ctx->type_fun && enumSignature(valueRef->type) == NULL)) {
 			// function can be assigned to function
 			return CAST_any;
 		}
@@ -206,12 +215,21 @@ ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 			return CAST_any;
 		}
 
+		if (enumSignature(valueRef->type) != NULL) {
+			// value of a function enumeration: `float64 ease(float64 t) = Easing.quad;`
+			return CAST_ptr;
+		}
+
 		// function is by ref
 		mode = CAST_ptr;
 	}
 
 	// assigning a value to an object or base type
 	if (castOf(varType) == CAST_obj) {
+		if (isEnumType(valType) && isObjectType(valType->type)) {
+			// value of an object enumeration assigned to one of its base types: `object obj = Enum.value;`
+			valType = valType->type;
+		}
 		for (symn sym = valType; sym != NULL; sym = sym->type) {
 			if (sym == varType) {
 				return varCast;
@@ -239,6 +257,10 @@ ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 		if (valType == ctx->emit_opc) {
 			// explicit conversion with the result of an inline expression: `Enum e = inline(int32(1));`
 			return refCast(varType);
+		}
+		if (valueRef == ctx->null_ref && isOptional(variable) && isIndirect(variable)) {
+			// optional enumeration variable: `Enum value? = null;`
+			return CAST_ptr;
 		}
 		if (valueRef != NULL) {
 			// Enum eVal = Enum.value;
@@ -305,6 +327,11 @@ ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 		return refCast(varType);
 	}
 
+	if (isEnumType(valType) && valType->type == varType) {
+		// value of an enumeration assigned to its base type: `Info info = Enum.value;`
+		return refCast(varType);
+	}
+
 	// one of the types is a static extension over a base type
 	if (valType->size == varType->size) {
 		symn valBase = staticBaseType(valType);
@@ -321,6 +348,139 @@ ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 
 	dbgInfo("%?s:%?u: %T := %T(%t)", value->file, value->line, variable, valType, value);
 	return CAST_any;
+}
+
+/// Check if one side is `null`, the other one an optional reference to a value: `int32 value? = ...; value != null`
+static int isOptionalValueNull(ccContext ctx, astn lhs, astn rhs) {
+	symn lVar = linkOf(lhs, 0);
+	symn rVar = linkOf(rhs, 0);
+	if (lVar == ctx->null_ref) {
+		lVar = rVar;
+	}
+	else if (rVar != ctx->null_ref) {
+		return 0;
+	}
+	if (lVar == NULL || lVar == ctx->null_ref || !isVariable(lVar) || !isIndirect(lVar)) {
+		return 0;
+	}
+	// references to objects and record enumerations are already compared as pointers
+	return lVar->type != NULL && !isIndirect(lVar->type) && !isArrayType(lVar->type);
+}
+
+/// Check if the symbol is a value declared in the enumeration (not `length` or a hidden table).
+static int isEnumMember(symn enm, symn sym) {
+	if (sym->name == NULL || !isInline(sym)) {
+		return 0;
+	}
+	if (isInvokable(sym)) {
+		// member of a function enumeration
+		return sym->type == enm && sym->params == enumSignature(enm);
+	}
+	return sym->init != NULL && sym->init->type == enm;
+}
+
+astn enumLookupRequired(ccContext ctx, astn ast) {
+	while (ast != NULL) {
+		switch (ast->kind) {
+			default:
+				return NULL;
+
+			case OPER_idx:
+				ast = ast->op.lhso;
+				break;
+
+			case OPER_fnc:
+				if (ast->op.lhso == NULL) {
+					// parenthesised expression or cast
+					ast = ast->op.rhso;
+					break;
+				}
+				if (ctx->libc_enm == NULL || linkOf(ast->op.lhso, 0) != ctx->libc_enm) {
+					return NULL;
+				}
+				// the last argument
+				ast = ast->op.rhso;
+				return ast != NULL && ast->kind == OPER_com ? ast->op.rhso : NULL;
+		}
+	}
+	return NULL;
+}
+
+/** Look up the value of an enumeration by name.
+ * constant name: `Enum["Red"]` is resolved at compile time to `Enum.Red`.
+ * runtime name: `Enum[name]` is searched in the members, aborting with index out of bounds if not found,
+ *   an optional target receives null instead: `Enum value? = Enum[name];`.
+ */
+static symn typeCheckEnumName(ccContext ctx, symn loc, astn ast, symn enm, int raise) {
+	astn name = ast->op.rhso;
+	if (name->kind == TOKEN_val && name->type == ctx->type_str) {
+		for (symn field = enm->fields; field != NULL; field = field->next) {
+			if (!isEnumMember(enm, field) || strcmp(field->name, name->id.name) != 0) {
+				continue;
+			}
+			// replace with the value: `Enum.Red`
+			astn member = tagNode(ctx, field->name);
+			member->file = name->file;
+			member->line = name->line;
+			ast->kind = OPER_dot;
+			ast->op.rhso = member;
+			ast->type = NULL;
+			return typeCheck(ctx, loc, ast, raise);
+		}
+		if (raise) {
+			error(ctx->rt, name->file, name->line, ERR_ENUM_NAME_UNDEFINED, name->id.name, enm);
+		}
+		return NULL;
+	}
+
+	symn values = enumValues(ctx, enm);
+	if (values == NULL || ctx->libc_enm == NULL || !(isDynamicSizeArray(name->type) || isFixedSizeArray(name->type))) {
+		if (raise) {
+			error(ctx->rt, ast->file, ast->line, ERR_INVALID_TYPE, ast);
+		}
+		return NULL;
+	}
+
+	// runtime name: `(base[*])(.enumLookup(Enum, name, required))[0]`
+	astn type = lnkNode(ctx, enm);
+	astn required = intNode(ctx, 1);
+	type->type = ctx->type_rec;
+	required->type = ctx->type_bol;
+	astn args = argNode(ctx, argNode(ctx, type, name), required);
+	astn call = opNode(ctx, ctx->type_ptr, OPER_fnc, lnkNode(ctx, ctx->libc_enm), args);
+	type->file = required->file = call->file = ast->file;
+	type->line = required->line = call->line = ast->line;
+
+	if (enumSignature(enm) != NULL || isObjectType(values->type->type)) {
+		// the value of a function or object enumeration is the reference itself: `(Enum)(...)`
+		ast->kind = OPER_fnc;
+		ast->op.lhso = NULL;
+		ast->op.rhso = castTo(ctx, call, enm);
+		ast->type = enm;
+		return enm;
+	}
+
+	// the result is a reference to the element of the values table: `base[*]`
+	symn base = values->type->type;
+	symn reference = newSymn(ctx, ATTR_stat | KIND_typ | CAST_arr);
+	reference->offs = vmOffset(ctx->rt, reference);
+	reference->size = ctx->type_ptr->size;
+	reference->type = base;
+
+	astn element = opNode(ctx, base, OPER_idx, castTo(ctx, call, reference), intNode(ctx, 0));
+	element->file = ast->file;
+	element->line = ast->line;
+	if (isEnumReference(enm)) {
+		// the value of a record enumeration is a reference to the element: `(Enum)(...[0])`
+		ast->kind = OPER_fnc;
+		ast->op.lhso = NULL;
+		ast->op.rhso = element;
+	} else {
+		ast->op.lhso = element->op.lhso;
+		ast->op.rhso = element->op.rhso;
+	}
+	ast->type = enm;
+	return enm;
 }
 
 static symn typeCheckRef(ccContext ctx, symn loc, astn ref, astn args, ccKind filter, int raise) {
@@ -341,6 +501,18 @@ static symn typeCheckRef(ccContext ctx, symn loc, astn ref, astn args, ccKind fi
 			if (sym == NULL) {
 				// length of fixed size array is an inline static value
 				sym = lookup(ctx, loc->type->fields, ref, args, 0, 0);
+			}
+			if (sym == NULL && isEnumType(loc->type)) {
+				// members of the base type: `Enum value = ...; value.member`
+				sym = lookup(ctx, loc->type->type->fields, ref, args, KIND_var, 0);
+			}
+		}
+
+		if (sym == NULL && isTypename(loc) && isEnumType(loc) && (filter & ATTR_stat) == 0) {
+			// members of the base type: `Enum.value.member`, `Enum[i].member`
+			sym = lookup(ctx, loc->fields, ref, args, filter, 0);
+			if (sym == NULL) {
+				sym = lookup(ctx, loc->type->fields, ref, args, filter, 0);
 			}
 		}
 
@@ -675,7 +847,7 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 			ast->type = rType;
 			return rType;
 
-		case OPER_idx:
+		case OPER_idx: {
 			if (ast->op.lhso != NULL) {
 				lType = typeCheck(ctx, loc, ast->op.lhso, raise);
 			}
@@ -688,6 +860,21 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 				return NULL;
 			}
 
+			// an enumeration is an array of its values: `Enum[i]`, `Enum[start ... end]`
+			symn enm = isTypeExpr(ast->op.lhso) ? linkOf(ast->op.lhso, 1) : NULL;
+			if (enm != NULL && isEnumType(enm) && isArrayType(rType) && rType->type == ctx->type_chr) {
+				// an enumeration is a dictionary of its values: `Enum["name"]`
+				return typeCheckEnumName(ctx, loc, ast, enm, raise);
+			}
+			symn values = enumValues(ctx, enm);
+			if (values != NULL) {
+				astn array = lnkNode(ctx, values);
+				array->file = ast->op.lhso->file;
+				array->line = ast->op.lhso->line;
+				ast->op.lhso = array;
+				lType = values->type;
+			}
+
 			if (ast->op.rhso && ast->op.rhso->kind == PNCT_dot3) {
 				if (!isArrayType(lType)) {
 					dbgTraceAst(ast);
@@ -696,11 +883,25 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 				type = lType;
 			} else {
 				type = lType->type;
+				if (values != NULL && isEnumReference(enm)) {
+					// the value of a record enumeration is a reference to the element: `(Enum)(.values[i])`
+					astn element = opNode(ctx, type, OPER_idx, ast->op.lhso, ast->op.rhso);
+					element->file = ast->file;
+					element->line = ast->line;
+					ast->kind = OPER_fnc;
+					ast->op.lhso = NULL;
+					ast->op.rhso = element;
+					type = enm;
+				}
+				else if (values != NULL) {
+					type = enm;
+				}
 			}
 
 			// base type of array;
 			ast->type = type;
 			return type;
+		}
 
 		case PNCT_dot3:		// '...'
 			if (ast->op.lhso != NULL) {
@@ -906,6 +1107,14 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 				return NULL;
 			}
 
+			if ((ast->kind == OPER_ceq || ast->kind == OPER_cne) && isOptionalValueNull(ctx, ast->op.lhso, ast->op.rhso)) {
+				// optional reference to a value compared with null: `value? != null`
+				ast->op.lhso = castTo(ctx, ast->op.lhso, ctx->type_ptr);
+				ast->op.rhso = castTo(ctx, ast->op.rhso, ctx->type_ptr);
+				ast->type = ctx->type_bol;
+				return ast->type;
+			}
+
 			tag = tagNode(ctx, token_tbl[ast->kind].op);
 			arg = argNode(ctx, ast->op.lhso, ast->op.rhso);
 			type = typeCheckRef(ctx, NULL, tag, arg, 0, 0);
@@ -1001,6 +1210,13 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 			if (ast->kind != INIT_set && !isMutableVar(ast->op.lhso)) {
 				error(ctx->rt, ast->file, ast->line, ERR_INVALID_CONST_ASSIGN, ast);
 			}
+			if (lVar != NULL && isOptional(lVar)) {
+				// optional target receives null if the name is not found: `{ value: Enum[name] }`
+				astn required = enumLookupRequired(ctx, ast->op.rhso);
+				if (required != NULL) {
+					required->cInt = 0;
+				}
+			}
 
 			ast->op.rhso = castTo(ctx, ast->op.rhso, lType);
 			ast->type = lType;
@@ -1013,7 +1229,8 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 				dbgTraceAst(ast);
 				return NULL;
 			}
-			if (isEnumType(type)) {
+			if (isEnumType(type) && !isEnumReference(type)) {
+				// values of record enumerations are references, keep the enumeration type
 				type = type->type;
 			}
 			ast->type = type;
