@@ -1,7 +1,7 @@
 /// Button is a view that can be clicked with the mouse, by touch, or with the space and enter keys
 struct Button: View {
 	/// The text displayed on the button
-	char text[];
+	char text![];
 
 	/// Callback function executed when the view is clicked
 	void onClick(Button this, int32 clicks) {

@@ -8,6 +8,7 @@ enum: bool {
 
 inline "./lib/lang/Casts.cmpl";
 inline "./lib/lang/Pointer.cmpl";
+//inline "./lib/lang/Operator.cmpl";
 static if (struct(raise) == function) {
 // extension methods for debugging
 inline "./lib/lang/Debug.cmpl";

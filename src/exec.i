@@ -543,7 +543,7 @@ case u32_i64: NEXT(1, +1, 1) {
 case u32_bit: NEXT(2, -0, 1) {
 #if defined(EXEC)
 	switch (ip->idx & 0xe0) {
-		case u32_ext_and: SP(0, u32) &= (1 << (ip->idx & 0x1f)) - 1; break;
+		case u32_ext_and: SP(0, u32) &= (1u << (ip->idx & 0x1f)) - 1; break;
 		case u32_ext_shl: SP(0, u32) <<= ip->idx & 0x1f; break;
 		case u32_ext_shr: SP(0, u32) >>= ip->idx & 0x1f; break;
 		case u32_ext_sar: SP(0, i32) >>= ip->idx & 0x1f; break;
@@ -660,7 +660,7 @@ case i32_mul: NEXT(1, -1, 2) {
 }
 case i32_div: NEXT(1, -1, 2) {
 #if defined(EXEC)
-	STOP(error_div, SP(0, i32) == -1 && SP(1, i32) == (1 << 31));
+	STOP(error_div, SP(0, i32) == -1 && SP(1, i32) == INT32_MIN);
 	STOP(error_div, SP(0, i32) == 0);
 	SP(1, i32) /= SP(0, i32);
 #endif
@@ -668,7 +668,7 @@ case i32_div: NEXT(1, -1, 2) {
 }
 case i32_rem: NEXT(1, -1, 2) {
 #if defined(EXEC)
-	STOP(error_div, SP(0, i32) == -1 && SP(1, i32) == (1 << 31));
+	STOP(error_div, SP(0, i32) == -1 && SP(1, i32) == INT32_MIN);
 	STOP(error_div, SP(0, i32) == 0);
 	SP(1, i32) %= SP(0, i32);
 #endif
@@ -746,7 +746,7 @@ case i64_mul: NEXT(1, -2, 4) {
 }
 case i64_div: NEXT(1, -2, 4) {
 #if defined(EXEC)
-	STOP(error_div, SP(0, i64) == -1 && SP(2, i64) == (1LL << 63));
+	STOP(error_div, SP(0, i64) == -1 && SP(2, i64) == INT64_MIN);
 	STOP(error_div, SP(0, i64) == 0);
 	SP(2, i64) /= SP(0, i64);
 #endif
@@ -754,7 +754,7 @@ case i64_div: NEXT(1, -2, 4) {
 }
 case i64_rem: NEXT(1, -2, 4) {
 #if defined(EXEC)
-	STOP(error_div, SP(0, i64) == -1 && SP(2, i64) == (1LL << 63));
+	STOP(error_div, SP(0, i64) == -1 && SP(2, i64) == INT64_MIN);
 	STOP(error_div, SP(0, i64) == 0);
 	SP(2, i64) %= SP(0, i64);
 #endif

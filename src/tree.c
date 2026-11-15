@@ -48,11 +48,6 @@ void recycle(ccContext ctx, astn node) {
 	ctx->tokenPool = node;
 }
 
-static void recycleTree(ccContext ctx, astn ast) {
-	// TODO recycle recursively
-	recycle(ctx, ast);
-}
-
 //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ make a constant valued node
 astn intNode(ccContext ctx, int64_t value) {
 	astn ast = newAstn(ctx, TOKEN_val);
@@ -172,602 +167,6 @@ float64_t fltValue(astn ast) {
 }
 
 //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ utility functions
-
-ccKind eval(ccContext ctx, astn res, astn ast) {
-	struct astNode lhs, rhs;
-
-	if (ast == NULL || ast->type == NULL) {
-		fatal(ERR_INTERNAL_ERROR);
-		return CAST_any;
-	}
-
-	if (res == NULL) {
-		// result may be null(not needed)
-		res = &rhs;
-	}
-
-	if (res == ast) {
-		// result may be null(not needed)
-		ccKind result = eval(ctx, &rhs, ast);
-		if (result != CAST_any) {
-			if (token_tbl[res->kind].args) {
-				recycleTree(ctx, res->op.lhso);
-				recycleTree(ctx, res->op.rhso);
-			}
-			res->kind = rhs.kind;
-			res->type = rhs.type;
-			res->stmt = rhs.stmt;
-		}
-		return result;
-	}
-
-	symn type = ast->type;
-	if (isEnumType(type)) {
-		type = type->type;
-	}
-	ccKind cast = CAST_any;
-	switch (castOf(type)) {
-		default:
-			fatal(ERR_INTERNAL_ERROR);
-			return CAST_any;
-
-		case CAST_bit:
-			cast = CAST_bit;
-			break;
-
-		case CAST_i32:
-		case CAST_u32:
-		case CAST_i64:
-		case CAST_u64:
-			cast = CAST_i64;
-			break;
-
-		case CAST_f32:
-		case CAST_f64:
-			cast = CAST_f64;
-			break;
-
-		case CAST_ptr:
-			cast = CAST_ptr;
-			break;
-
-		case CAST_vid:
-		case CAST_val:
-		case CAST_arr:
-		case CAST_var:
-		case CAST_obj:
-			dbgInfo("not evaluable: %t", ast);
-			return CAST_any;
-	}
-
-	memset(res, 0, sizeof(struct astNode));
-	switch (ast->kind) {
-		default:
-			fatal(ERR_INTERNAL_ERROR);
-			return CAST_any;
-
-		case OPER_com:
-		case STMT_beg:
-		case TOKEN_opc:
-			return CAST_any;
-
-		case OPER_dot:
-			// array.length is constant for fixed size arrays
-			if (isArrayType(ast->op.lhso->type)) {
-				symn arr = linkOf(ast->op.lhso, 0);
-				if (!arr || castOf(arr) != CAST_val) {
-					// not a fixed size array
-					return CAST_any;
-				}
-				symn len = linkOf(ast->op.rhso, 0);
-				if (!len || !isInline(len)) {
-					// length must be an inline expression
-					return CAST_any;
-				}
-				if (!isStatic(len) || isMutable(len)) {
-					// extra caution, const and static should be also set for length
-					return CAST_any;
-				}
-				return eval(ctx, res, len->init);
-			}
-			if (!isTypeExpr(ast->op.lhso)) {
-				return CAST_any;
-			}
-			return eval(ctx, res, ast->op.rhso);
-
-		case OPER_fnc: {
-			astn func = ast->op.lhso;
-			astn args = ast->op.rhso;
-			if (func != NULL) {
-				if (func->kind == RECORD_kwd) {
-					// struct(variable)
-					res->kind = TOKEN_val;
-					res->type = ctx->type_rec;
-					res->cInt = args->type->offs;
-					break;
-				}
-
-				// can not evaluate functions
-				dbgTraceAst(ast);
-				return CAST_any;
-			}
-
-			if (args == NULL || !eval(ctx, res, args)) {
-				// evaluate parametrized sub expressions: (3 + 5) * 3
-				dbgTraceAst(ast);
-				return CAST_any;
-			}
-			break;
-		}
-
-		case OPER_adr:
-		case PNCT_dot3:
-		case OPER_idx:
-			return CAST_any;
-
-		case TOKEN_val:
-			*res = *ast;
-			break;
-
-		case TOKEN_var: {
-			symn var = ast->id.link;		// link
-			if (isInline(var)) {
-				if (!eval(ctx, res, var->init)) {
-					return CAST_any;
-				}
-				cast = refCast(type);
-			}
-			else if (isTypename(var)) {
-				cast = refCast(type);
-				type = ctx->type_rec;
-				res->kind = TOKEN_val;
-				res->cInt = var->offs;
-			}
-			else {
-				return CAST_any;
-			}
-			break;
-		}
-
-		case OPER_pls:		// '+'
-			if (!eval(ctx, res, ast->op.rhso)) {
-				return CAST_any;
-			}
-			break;
-
-		case OPER_mns:		// '-'
-			if (!eval(ctx, res, ast->op.rhso)) {
-				return CAST_any;
-			}
-
-			dieif(res->kind != TOKEN_val, ERR_INTERNAL_ERROR);
-			switch (refCast(res->type)) {
-				default:
-					return CAST_any;
-
-				case CAST_i32:
-				case CAST_i64:
-				case CAST_u32:
-				case CAST_u64:
-					res->cInt = -res->cInt;
-					break;
-
-				case CAST_f32:
-				case CAST_f64:
-					res->cFlt = -res->cFlt;
-					break;
-			}
-			break;
-
-		case OPER_cmt:			// '~'
-			if (!eval(ctx, res, ast->op.rhso)) {
-				return CAST_any;
-			}
-
-			dieif(res->kind != TOKEN_val, ERR_INTERNAL_ERROR);
-			switch (refCast(res->type)) {
-				default:
-					return CAST_any;
-
-				case CAST_i32:
-				case CAST_i64:
-				case CAST_u32:
-				case CAST_u64:
-					res->cInt = ~res->cInt;
-					break;
-			}
-			break;
-
-		case OPER_not:			// '!'
-			if (!eval(ctx, res, ast->op.rhso)) {
-				return CAST_any;
-			}
-
-			dieif(res->kind != TOKEN_val, ERR_INTERNAL_ERROR);
-			switch (refCast(res->type)) {
-				default:
-					return CAST_any;
-
-				case CAST_bit:
-				case CAST_i32:
-				case CAST_i64:
-				case CAST_u32:
-				case CAST_u64:
-				case CAST_ptr:
-				case CAST_obj:
-					res->type = ctx->type_bol;
-					res->cInt = !res->cInt;
-					break;
-
-				case CAST_f32:
-				case CAST_f64:
-					res->type = ctx->type_bol;
-					res->cInt = !res->cFlt;
-					break;
-			}
-			break;
-
-		case OPER_add:			// '+'
-		case OPER_sub:			// '-'
-		case OPER_mul:			// '*'
-		case OPER_div:			// '/'
-		case OPER_mod:			// '%'
-			if (!eval(ctx, &lhs, ast->op.lhso)) {
-				return CAST_any;
-			}
-
-			if (!eval(ctx, &rhs, ast->op.rhso)) {
-				return CAST_any;
-			}
-
-			dieif(lhs.kind != TOKEN_val, ERR_INTERNAL_ERROR);
-			dieif(rhs.kind != TOKEN_val, ERR_INTERNAL_ERROR);
-			logif(lhs.type != rhs.type, ERR_INTERNAL_ERROR": %t", ast);
-
-			res->kind = TOKEN_val;
-			switch (refCast(lhs.type)) {
-				default:
-					return CAST_any;
-
-				case CAST_i32:
-				case CAST_i64:
-				case CAST_u32:
-				case CAST_u64:
-					res->type = ctx->type_i64;
-					switch (ast->kind) {
-						default:
-							fatal(ERR_INTERNAL_ERROR);
-							return CAST_any;
-
-						case OPER_add:
-							res->cInt = lhs.cInt + rhs.cInt;
-							break;
-
-						case OPER_sub:
-							res->cInt = lhs.cInt - rhs.cInt;
-							break;
-
-						case OPER_mul:
-							res->cInt = lhs.cInt * rhs.cInt;
-							break;
-
-						case OPER_div:
-							if (rhs.cInt == 0) {
-								error(ctx->rt, ast->file, ast->line, "Division by zero: %t", ast);
-								res->cInt = 0;
-								break;
-							}
-							res->cInt = lhs.cInt / rhs.cInt;
-							break;
-
-						case OPER_mod:
-							if (rhs.cInt == 0) {
-								error(ctx->rt, ast->file, ast->line, "Division by zero: %t", ast);
-								res->cInt = 0;
-								break;
-							}
-							res->cInt = lhs.cInt % rhs.cInt;
-							break;
-					}
-					break;
-
-				case CAST_f32:
-				case CAST_f64:
-					res->type = ctx->type_f64;
-					switch (ast->kind) {
-						default:
-							fatal(ERR_INTERNAL_ERROR);
-							return CAST_any;
-
-						case OPER_add:
-							res->cFlt = lhs.cFlt + rhs.cFlt;
-							break;
-
-						case OPER_sub:
-							res->cFlt = lhs.cFlt - rhs.cFlt;
-							break;
-
-						case OPER_mul:
-							res->cFlt = lhs.cFlt * rhs.cFlt;
-							break;
-
-						case OPER_div:
-							res->cFlt = lhs.cFlt / rhs.cFlt;
-							break;
-
-						/* FIXME add floating modulus
-						case OPER_mod:
-							res->cFlt = fmod(lhs.cFlt, rhs.cFlt);
-							break;
-						*/
-					}
-					break;
-			}
-			break;
-
-		case OPER_ceq:			// '=='
-		case OPER_cne:			// '!='
-		case OPER_clt:			// '<'
-		case OPER_cle:			// '<='
-		case OPER_cgt:			// '>'
-		case OPER_cge:			// '>='
-			if (!eval(ctx, &lhs, ast->op.lhso)) {
-				return CAST_any;
-			}
-
-			if (!eval(ctx, &rhs, ast->op.rhso)) {
-				return CAST_any;
-			}
-
-			dieif(lhs.kind != TOKEN_val, ERR_INTERNAL_ERROR);
-			dieif(rhs.kind != TOKEN_val, ERR_INTERNAL_ERROR);
-			dieif(ast->type != ctx->type_bol, ERR_INTERNAL_ERROR);
-			logif(lhs.type != rhs.type, "%?s:%?u", ast->file, ast->line);	// might happen: (struct(int) == null)
-
-			res->kind = TOKEN_val;
-			res->type = ast->type;
-
-			switch (refCast(rhs.type)) {
-				default:
-					fatal(ERR_INTERNAL_ERROR);
-					res->kind = TOKEN_any;
-					return CAST_any;
-
-				case CAST_bit:
-				case CAST_i32:
-				case CAST_i64:
-				case CAST_u32:
-				case CAST_u64:
-				case CAST_ptr:
-				case CAST_obj:
-					switch (ast->kind) {
-						default:
-							fatal(ERR_INTERNAL_ERROR);
-							res->kind = TOKEN_any;
-							return CAST_any;
-
-						case OPER_ceq:
-							res->cInt = lhs.cInt == rhs.cInt;
-							break;
-
-						case OPER_cne:
-							res->cInt = lhs.cInt != rhs.cInt;
-							break;
-
-						case OPER_clt:
-							// FIXME: signed or unsigned compare
-							res->cInt = lhs.cInt  < rhs.cInt;
-							break;
-
-						case OPER_cle:
-							// FIXME: signed or unsigned compare
-							res->cInt = lhs.cInt <= rhs.cInt;
-							break;
-
-						case OPER_cgt:
-							// FIXME: signed or unsigned compare
-							res->cInt = lhs.cInt  > rhs.cInt;
-							break;
-
-						case OPER_cge:
-							// FIXME: signed or unsigned compare
-							res->cInt = lhs.cInt >= rhs.cInt;
-							break;
-					}
-					break;
-
-				case CAST_f32:
-				case CAST_f64:
-					switch (ast->kind) {
-						default:
-							fatal(ERR_INTERNAL_ERROR);
-							res->kind = TOKEN_any;
-							return CAST_any;
-
-						case OPER_ceq:
-							res->cInt = lhs.cFlt == rhs.cFlt;
-							break;
-
-						case OPER_cne:
-							res->cInt = lhs.cFlt != rhs.cFlt;
-							break;
-
-						case OPER_clt:
-							res->cInt = lhs.cFlt < rhs.cFlt;
-							break;
-
-						case OPER_cle:
-							res->cInt = lhs.cFlt <= rhs.cFlt;
-							break;
-
-						case OPER_cgt:
-							res->cInt = lhs.cFlt > rhs.cFlt;
-							break;
-
-						case OPER_cge:
-							res->cInt = lhs.cFlt >= rhs.cFlt;
-							break;
-					}
-					break;
-			}
-			break;
-
-		case OPER_shr:			// '>>'
-		case OPER_shl:			// '<<'
-		case OPER_and:			// '&'
-		case OPER_ior:			// '|'
-		case OPER_xor:			// '^'
-			if (!eval(ctx, &lhs, ast->op.lhso)) {
-				return CAST_any;
-			}
-
-			if (!eval(ctx, &rhs, ast->op.rhso)) {
-				return CAST_any;
-			}
-
-			dieif(lhs.kind != TOKEN_val, ERR_INTERNAL_ERROR);
-			dieif(rhs.kind != TOKEN_val, ERR_INTERNAL_ERROR);
-			if (ast->kind != OPER_shr && ast->kind != OPER_shl) {
-				logif(rhs.type != ctx->type_i32 && rhs.type != ctx->type_u32, "%?s:%?u", ast->file, ast->line);
-			} else {
-				logif(lhs.type != rhs.type, "%?s:%?u", ast->file, ast->line);
-			}
-			dieif(ast->type != ctx->type_i32
-				&& ast->type != ctx->type_i64
-				&& ast->type != ctx->type_u32
-				&& ast->type != ctx->type_u64
-			, ERR_INTERNAL_ERROR);
-
-			res->kind = TOKEN_val;
-			res->type = ast->type;
-			switch (refCast(lhs.type)) {
-				default:
-					fatal(ERR_INTERNAL_ERROR);
-					res->kind = TOKEN_any;
-					return CAST_any;
-
-				case CAST_bit:
-				case CAST_i32:
-				case CAST_i64:
-				case CAST_u32:
-				case CAST_u64:
-					switch (ast->kind) {
-						default:
-							fatal(ERR_INTERNAL_ERROR);
-							res->kind = TOKEN_any;
-							return CAST_any;
-
-						case OPER_shr:
-							res->cInt = lhs.cInt >> rhs.cInt;
-							break;
-
-						case OPER_shl:
-							// FIXME: signed or unsigned shift
-							res->cInt = lhs.cInt << rhs.cInt;
-							break;
-
-						case OPER_and:
-							res->cInt = lhs.cInt & rhs.cInt;
-							break;
-
-						case OPER_xor:
-							res->cInt = lhs.cInt ^ rhs.cInt;
-							break;
-
-						case OPER_ior:
-							res->cInt = lhs.cInt | rhs.cInt;
-							break;
-					}
-					break;
-			}
-			break;
-
-		case OPER_all:
-		case OPER_any:
-			if (!eval(ctx, &lhs, ast->op.lhso)) {
-				return CAST_any;
-			}
-
-			if (!eval(ctx, &rhs, ast->op.rhso)) {
-				return CAST_any;
-			}
-
-			dieif(lhs.kind != TOKEN_val, ERR_INTERNAL_ERROR);
-			dieif(rhs.kind != TOKEN_val, ERR_INTERNAL_ERROR);
-			dieif(lhs.type != ctx->type_bol, ERR_INTERNAL_ERROR);
-			dieif(rhs.type != ctx->type_bol, ERR_INTERNAL_ERROR);
-			dieif(ast->type != ctx->type_bol, ERR_INTERNAL_ERROR);
-
-			// TODO: try reconsidering these operators to behave like in lua or js
-			res->kind = TOKEN_val;
-			res->type = ast->type;
-			switch (ast->kind) {
-				default:
-					fatal(ERR_INTERNAL_ERROR);
-					res->kind = TOKEN_any;
-					return CAST_any;
-
-				case OPER_any:
-					res->cInt = lhs.cInt || rhs.cInt;
-					break;
-
-				case OPER_all:
-					res->cInt = lhs.cInt && rhs.cInt;
-					break;
-			}
-			break;
-
-		case OPER_sel:
-			if (!eval(ctx, &lhs, ast->op.lhso)) {
-				return CAST_any;
-			}
-
-			dieif(lhs.kind != TOKEN_val, ERR_INTERNAL_ERROR);
-			dieif(ast->op.rhso == NULL || ast->op.rhso->kind != OPER_cln, ERR_INTERNAL_ERROR);
-			return eval(ctx, res, bolValue(&lhs) ? ast->op.rhso->op.lhso : ast->op.rhso->op.rhso);
-
-		case INIT_set:
-		case ASGN_set:
-			return CAST_any;
-	}
-
-	if (res->type != NULL && cast != refCast(res->type)) {
-		res->kind = TOKEN_val;
-		switch (cast) {
-			default:
-				fatal(ERR_INTERNAL_ERROR);
-				return CAST_any;
-
-			case CAST_bit:
-				res->cInt = bolValue(res);
-				res->type = type;
-				break;
-
-			case CAST_i64:
-				res->cInt = intValue(res);
-				res->type = type;
-				break;
-
-			case CAST_f64:
-				res->cFlt = fltValue(res);
-				res->type = type;
-				break;
-		}
-	}
-
-	switch (res->kind) {
-		default:
-			fatal(ERR_INTERNAL_ERROR": %t", res);
-			res->type = NULL;
-			return CAST_any;
-
-		case TOKEN_val:
-			res->type = type;
-			break;
-	}
-
-	return cast;
-}
 
 symn linkOf(astn ast, int follow) {
 	if (ast == NULL) {
@@ -912,7 +311,9 @@ static int isEnumValueAst(astn ast) {
 	return 0;
 }
 
-static int isMutableAst(astn ast, int varOnly) {
+/// Check if the expression can be changed: assigned, or referenced as mutable
+/// @param elements the elements of the array are changed, not the array itself (the reference to them).
+static int isMutableAst(astn ast, int elements) {
 	if (ast == NULL) {
 		return 0;
 	}
@@ -921,15 +322,48 @@ static int isMutableAst(astn ast, int varOnly) {
 		default:
 			break;
 
+		case OPER_adr:
+			return isMutableAst(ast->op.rhso, elements);
+
 		case OPER_idx:
-			return isMutableAst(ast->op.lhso, 0);
+			// element or slice of the array: `array[index]`, `array[from ... to]`
+			return isMutableAst(ast->op.lhso, 1);
 
 		case OPER_dot:
 			if (isEnumValueAst(ast->op.lhso)) {
 				// values of an enumeration are constants
 				return 0;
 			}
-			return isMutableAst(ast->op.rhso, 0) || isMutableAst(ast->op.lhso, 1);
+			if (ast->op.rhso != NULL && ast->op.rhso->kind == TOKEN_var && ast->op.rhso->id.link != NULL) {
+				symn member = ast->op.rhso->id.link;
+				symn type = ast->op.lhso->type;
+				if (!isVariable(member) || isStatic(member) || member->type == NULL) {
+					// static member: `Type.member`, `instance.member`
+					return isMutableAst(ast->op.rhso, elements);
+				}
+				if (isArrayType(member->type) ? !isFixedSizeArray(member->type) : isIndirect(member->type)) {
+					// slice, pointer or object: the member is a reference
+					if (elements) {
+						return isMutable(member);
+					}
+					// the reference is replaced, the record containing it is changed
+				}
+				else if (!isMutable(member)) {
+					// constant member
+					return 0;
+				}
+				else if (isIndirect(member)) {
+					// mutable reference: the referenced variable is changed, not the record
+					return 1;
+				}
+				if (type != NULL && isIndirect(type)) {
+					// member of an object, the variable is a reference to the instance
+					return 1;
+				}
+				// the members of a record are mutable if the record is mutable
+				return isMutableAst(ast->op.lhso, 0);
+			}
+			return isMutableAst(ast->op.rhso, elements);
 
 		case TOKEN_var:
 			if (ast->id.link != NULL) {
@@ -938,7 +372,8 @@ static int isMutableAst(astn ast, int varOnly) {
 					case KIND_def:
 					case KIND_typ:
 					case KIND_fun:
-						if (varOnly) {
+						if (isInvokable(link)) {
+							// mutable function means it is not pure
 							break;
 						}
 						// fall through
@@ -953,6 +388,35 @@ static int isMutableAst(astn ast, int varOnly) {
 }
 int isMutableVar(astn ast) {
 	return isMutableAst(ast, 0);
+}
+
+int isConstRef(astn ast, int elements) {
+	astn root = ast;
+	while (root != NULL) {
+		if (root->kind == OPER_adr) {
+			root = root->op.rhso;
+			continue;
+		}
+		if (root->kind == OPER_idx) {
+			root = root->op.lhso;
+			continue;
+		}
+		if (root->kind == OPER_dot) {
+			symn member = linkOf(root->op.rhso, 0);
+			if (member != NULL && isVariable(member) && !isStatic(member)) {
+				root = root->op.lhso;
+				continue;
+			}
+			root = root->op.rhso;
+			continue;
+		}
+		break;
+	}
+	if (root == NULL || root->kind != TOKEN_var || root->id.link == NULL || !isVariable(root->id.link)) {
+		// not a variable: literal, function call, ...
+		return 0;
+	}
+	return !isMutableAst(ast, elements);
 }
 
 int isOptionalVar(astn ast) {

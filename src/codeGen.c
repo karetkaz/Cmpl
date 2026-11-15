@@ -8,6 +8,105 @@
 // forward declarations
 static ccKind genAst(ccContext ctx, astn ast, ccKind get);
 static ccKind genVariable(ccContext ctx, symn variable, ccKind get, astn ast);
+static int genFunction(ccContext ctx, symn fun);
+
+/// Compile time evaluation of a constant expression: the bytecode is generated, executed, then discarded.
+struct evalContextRec {
+	struct dbgContextRec dbg;       // monitor of the execution, must be the first member
+	struct evalContextRec *outer;   // enclosing evaluation
+	int depth;                      // nesting level of the evaluation
+	symn variable;                  // static variable initialized by the evaluation
+	astn ast;                       // expression to be evaluated
+	symn callee;                    // function to be invoked, the others are only referenced
+
+	size_t begin;                   // offset of the first instruction
+	size_t halt;                    // offset of the last instruction
+	size_t limit;                   // end of the constants: strings, types, ...
+	uint32_t *base;                 // base of the stack
+	size_t steps;                   // executed instructions
+
+	size_t resultSize;              // size of the result on the stack
+	vmValue result;                 // value of the expression
+	vmError error;                  // the reason why the expression is not a constant
+	int done;                       // the expression is evaluated
+
+	// state of the code generator, to be restored after the evaluation
+	struct {
+		unsigned char *beg;
+		size_t pc, px, ss;
+		size_t jumps;
+		const char *file;
+		int line;
+		int errors;
+		int silenced;
+		dbgContext dbg;
+		symn main;
+		void *nfc;
+	} state;
+
+	// generated functions and local variables, to be restored after the evaluation
+	int savedCount;
+	struct {
+		symn sym;
+		size_t offs;
+		size_t size;
+	} saved[maxEvalSymbols];
+};
+
+/// Nested evaluations are needed only for `static if`, give up folding the other expressions.
+static inline int canFold(ccContext ctx) {
+	return ctx->eval == NULL || ctx->eval->depth < maxFoldDepth;
+}
+
+/// Check if the argument is the alias of a value without an address: `Enum.value`, `inline c = 3;`
+static int isInlineValue(astn arg) {
+	for (int depth = 0; arg != NULL && depth < maxTokenCount; depth += 1) {
+		switch (arg->kind) {
+			default:
+				return 1;
+
+			case OPER_idx:
+			case OPER_adr:
+			case PNCT_dot3:
+				return 0;
+
+			case TOKEN_any:
+			case TOKEN_val:
+				// "string constants" have an address
+				return !isIndirect(arg->type);
+
+			case OPER_fnc:
+				if (arg->op.lhso != NULL || arg->op.rhso == NULL) {
+					// result of a function
+					return 1;
+				}
+				// parenthesised expression or implicit cast: `(Enum)(1)`
+				arg = arg->op.rhso;
+				break;
+
+			case OPER_dot: {
+				symn member = linkOf(arg->op.rhso, 0);
+				if (member == NULL || !isStatic(member)) {
+					// member of a variable
+					return 0;
+				}
+				arg = arg->op.rhso;
+				break;
+			}
+
+			case TOKEN_var: {
+				symn link = arg->id.link;
+				if (link == NULL || !isInline(link) || isInvokable(link) || link->init == NULL) {
+					// variable, function or typename
+					return 0;
+				}
+				arg = link->init;
+				break;
+			}
+		}
+	}
+	return 0;
+}
 
 static inline int isTypeCast(symn sym) {
 	if (sym->params == NULL || sym->tag == NULL) {
@@ -160,14 +259,23 @@ static ccKind genCondition(ccContext ctx, astn ast) {
 /// Generate byte-code from STMT_if.
 static ccKind genBranch(ccContext ctx, astn ast) {
 	rtContext rt = ctx->rt;
+	if (ast->kind == STMT_sif && ast->stmt.init != NULL && ast->stmt.init->kind == TOKEN_val) {
+		// the condition was evaluated by the parser, generate only the selected part
+		astn part = bolValue(ast->stmt.init) ? ast->stmt.stmt : ast->stmt.step;
+		if (part != NULL && !genAst(ctx, part, CAST_any)) {
+			dbgTraceAst(ast);
+			return CAST_any;
+		}
+		return CAST_vid;
+	}
 	if (ast->stmt.init && !genAst(ctx, ast->stmt.init, CAST_vid)) {
 		dbgTraceAst(ast);
 		return CAST_any;
 	}
 
 	struct astNode testValue;
-	if (eval(ctx, &testValue, ast->stmt.test)) {
-		if (ast->kind == STMT_sif || rt->foldConst) {
+	if (ast->kind == STMT_sif || (rt->foldConst && canFold(ctx))) {
+		if (eval(ctx, &testValue, ast->stmt.test)) {
 			// generate only 'then' or 'else' part according to the value of the condition
 			astn part = bolValue(&testValue) ? ast->stmt.stmt : ast->stmt.step;
 			// in case of 'static if', do not clean up local variables
@@ -542,6 +650,94 @@ static ccKind genPreVarLen(ccContext ctx, astn ast, symn type, ccKind get, ccKin
 	return get;
 }
 
+/// Save and reset the offset of a symbol generated only for the evaluation.
+static int evalSave(ccContext ctx, symn sym) {
+	struct evalContextRec *eval = ctx->eval;
+	if (eval->savedCount >= maxEvalSymbols) {
+		error(ctx->rt, sym->file, sym->line, ERR_EMIT_VARIABLE, sym);
+		return 0;
+	}
+	eval->saved[eval->savedCount].sym = sym;
+	eval->saved[eval->savedCount].offs = sym->offs;
+	eval->saved[eval->savedCount].size = sym->size;
+	eval->savedCount += 1;
+	sym->offs = 0;
+	return 1;
+}
+
+/// Generate the pure function invoked by the evaluated expression.
+static int evalFunction(ccContext ctx, symn fun) {
+	struct evalContextRec *eval = ctx->eval;
+	rtContext rt = ctx->rt;
+
+	if (!isPure(fun) || fun->init == NULL) {
+		// can be referenced, but the evaluation stops if it is invoked
+		return 1;
+	}
+	// the variable can not be initialized with the address of the function generated for the evaluation
+	int invoked = eval->variable == NULL || eval->callee == fun;
+	for (int i = 0; i < eval->savedCount; i++) {
+		if (eval->saved[i].sym == fun) {
+			// already generated, or recursive call
+			return invoked;
+		}
+	}
+	if (!invoked) {
+		// referenced only, the evaluation stops if it is invoked
+		return 1;
+	}
+	if (!evalSave(ctx, fun)) {
+		return 0;
+	}
+
+	// place the function inside the expression, and jump over it
+	int silenced = ctx->silenced;
+	const char *file = ctx->file;
+	int line = ctx->line;
+	size_t stack = stkOffset(rt, 0);
+	size_t jmp = emit(rt, opc_jmp);
+	eval->callee = NULL;
+	if (jmp == 0 || !genFunction(ctx, fun)) {
+		return 0;
+	}
+	fixJump(rt, jmp, emit(rt, markIP), stack);
+	// the warnings are reported when the function is generated
+	ctx->silenced = silenced;
+	// keep the location of the statement invoking the function, see: raise
+	ctx->file = file;
+	ctx->line = line;
+	return 1;
+}
+
+/// Check if the pure function being generated can use the symbol: `int sqr!(int x) { return x * x; }`.
+static int isPureUsage(ccContext ctx, symn sym) {
+	switch (sym->kind & MASK_kind) {
+		default:
+			// types and inline expressions, the expanded expression is verified
+			return 1;
+
+		case KIND_fun:
+			// pure functions and the builtin raise: `assert(x > 0)`
+			return isPure(sym) || sym == ctx->libc_dbg;
+
+		case KIND_var:
+			if (!isStatic(sym)) {
+				// parameters and local variables
+				return 1;
+			}
+			if (isMutable(sym)) {
+				// static variables, native functions which are not pure
+				return sym == ctx->libc_dbg;
+			}
+			if (isInvokable(sym)) {
+				// forward declared pure functions, pure native functions
+				return 1;
+			}
+			// constants initialized at compile time
+			return sym->offs != 0 && sym->offs < ctx->constEnd;
+	}
+}
+
 /// Generate byte-code for variable usage.
 static ccKind genVariable(ccContext ctx, symn variable, ccKind get, astn ast) {
 	rtContext rt = ctx->rt;
@@ -580,19 +776,28 @@ static ccKind genVariable(ccContext ctx, symn variable, ccKind get, astn ast) {
 		return get;
 	}
 
+	symn owner = ctx->owner;
+	if (owner != NULL && ctx->eval == NULL && isFunction(owner) && isPure(owner) && !isPureUsage(ctx, variable)) {
+		error(rt, ast->file, ast->line, ERR_NOT_PURE_FUNCTION, owner, variable);
+	}
+
 	switch (variable->kind & MASK_kind) {
 		default:
 			fatal(ERR_INTERNAL_ERROR);
 			return CAST_any;
 
 		case KIND_def:
+			if (ctx->eval != NULL && ctx->eval->callee == variable) {
+				// alias of the invoked function
+				ctx->eval->callee = linkOf(variable->init, 1);
+			}
 			// generate inline
 			return genAst(ctx, variable->init, get);
 
 		case KIND_typ:
 			if (get == CAST_arr && isEnumType(variable)) {
 				// an enumeration is an array of its values: `int values[] = Enum;`
-				symn values = enumValues(ctx, variable);
+				symn values = enumValues(variable);
 				if (values != NULL) {
 					return genVariable(ctx, values, get, ast);
 				}
@@ -602,11 +807,25 @@ static ccKind genVariable(ccContext ctx, symn variable, ccKind get, astn ast) {
 			break;
 
 		case KIND_fun:
+			if (ctx->eval != NULL && !evalFunction(ctx, variable)) {
+				dbgTraceAst(ast);
+				return CAST_any;
+			}
 			// typename is by reference
 			got = CAST_ptr;
 			break;
 
 		case KIND_var:
+			if (ctx->eval != NULL && isStatic(variable) && isPure(variable) && isInvokable(variable)) {
+				// forward declared pure function: use its implementation
+				symn function = linkOf(variable->init, 0);
+				if (function != NULL && isFunction(function) && isPure(function)) {
+					if (ctx->eval->callee == variable) {
+						ctx->eval->callee = function;
+					}
+					return genVariable(ctx, function, get, ast);
+				}
+			}
 			break;
 	}
 
@@ -698,7 +917,7 @@ static ccKind genIndex(ccContext ctx, astn ast, ccKind get) {
 	}
 
 	size_t elementSize = inlineSize(ast->type);	// size of array element
-	if (rt->foldConst && eval(ctx, &tmp, ast->op.rhso) == CAST_i64) {
+	if (rt->foldConst && canFold(ctx) && eval(ctx, &tmp, ast->op.rhso) == CAST_i64) {
 		int64_t index = intValue(&tmp);
 		if (checkBounds && index < 0) {
 			error(rt, ast->file, ast->line, ERR_INVALID_ARRAY_INDEX, ast);
@@ -763,7 +982,7 @@ static ccKind genSlice(ccContext ctx, astn ast) {
 
 	int64_t startValue = 0;
 	int constStart = start == NULL;
-	if (start != NULL && rt->foldConst && eval(ctx, &tmp, start) == CAST_i64) {
+	if (start != NULL && rt->foldConst && canFold(ctx) && eval(ctx, &tmp, start) == CAST_i64) {
 		startValue = intValue(&tmp);
 		constStart = 1;
 		if (startValue < 0) {
@@ -772,7 +991,7 @@ static ccKind genSlice(ccContext ctx, astn ast) {
 		}
 	}
 
-	if (constStart && rt->foldConst && eval(ctx, &tmp, end) == CAST_i64) {
+	if (constStart && rt->foldConst && canFold(ctx) && eval(ctx, &tmp, end) == CAST_i64) {
 		int64_t endValue = intValue(&tmp);
 		if (endValue < startValue) {
 			error(rt, ast->file, ast->line, ERR_INVALID_ARRAY_INDEX, ast);
@@ -926,7 +1145,7 @@ static ccKind genEmit(ccContext ctx, astn ast, ccKind get) {
 }
 
 // TODO: simplify
-static ccKind genCall(ccContext ctx, astn ast, ccKind get) {
+static ccKind genCallArgs(ccContext ctx, astn ast, ccKind get) {
 	rtContext rt = ctx->rt;
 	symn function = linkOf(ast->op.lhso, 0);
 	if (function != NULL && isTypename(function)) {
@@ -982,12 +1201,10 @@ static ccKind genCall(ccContext ctx, astn ast, ccKind get) {
 	struct astNode extraFile = {0};
 	struct astNode extraLine = {0};
 	struct astNode extraResult = {0};
-	size_t offsets[maxTokenCount];
-	astn values[maxTokenCount];
 	symn vaElemType = NULL;
 	astn vaList = NULL;
 
-	// save parameter offsets and init value
+	// bind the arguments to the parameters
 	if (function->params != NULL) {
 		// add extra (file, line, ...) arguments to the raise builtin function
 		astn arg = chainArgs(ast->op.rhso);
@@ -1033,8 +1250,6 @@ static ccKind genCall(ccContext ctx, astn ast, ccKind get) {
 				dbgTraceAst(ast);
 				return CAST_any;
 			}
-			offsets[argc] = prm->offs;
-			values[argc] = prm->init;
 			if (arg != NULL && arg->kind == OPER_adr && (isIndirect(prm) || isMutable(prm))) {
 				// drop `&`: the argument is passed by reference (validated by the type checker)
 				arg->op.rhso->next = arg->next;
@@ -1073,6 +1288,29 @@ static ccKind genCall(ccContext ctx, astn ast, ccKind get) {
 		struct symNode var;
 		struct astNode ast;
 	} tempArguments[8], *temp = tempArguments;
+
+	// constant passed by reference, try to fold the call: `int32(Month.January)`
+	if (rt->foldConst && canFold(ctx) && (ctx->eval == NULL || ctx->eval->ast != ast)) {
+		for (symn prm = function->params->next; prm != NULL; prm = prm->next) {
+			if (!isIndirect(prm) || isIndirect(prm->type) || (prm->kind & ARGS_varg) != 0) {
+				continue;
+			}
+			if (prm->init == NULL || !isInlineValue(prm->init)) {
+				continue;
+			}
+			struct astNode value;
+			switch (eval(ctx, &value, ast)) {
+				default:
+					break;
+
+				case CAST_bit:
+				case CAST_i64:
+				case CAST_f64:
+					return genAst(ctx, &value, resultCast);
+			}
+			break;
+		}
+	}
 
 	// first make an array of varargs
 	ssize_t vaLength = 0;
@@ -1181,6 +1419,12 @@ static ccKind genCall(ccContext ctx, astn ast, ccKind get) {
 
 			case TOKEN_var:
 			case OPER_dot:
+				if (isInlineValue(arg)) {
+					// alias of a constant: `Enum.value`, `inline c = 3;`
+					break;
+				}
+				// fall through
+
 			case OPER_idx:
 			case OPER_adr:
 			case PNCT_dot3:
@@ -1221,7 +1465,9 @@ static ccKind genCall(ccContext ctx, astn ast, ccKind get) {
 
 		ccKind got = genDeclaration(ctx, &temp->var, CAST_vid);
 		if (got == CAST_any) {
-			fatal(ERR_INTERNAL_ERROR);
+			if (ctx->eval == NULL) {
+				fatal(ERR_INTERNAL_ERROR);
+			}
 			return CAST_any;
 		}
 
@@ -1322,22 +1568,21 @@ static ccKind genCall(ccContext ctx, astn ast, ccKind get) {
 		resultPos = stkOffset(rt, 0);
 	}
 	else {
+		if (ctx->eval != NULL) {
+			// the function is invoked, not only referenced
+			ctx->eval->callee = linkOf(ast->op.lhso, 1);
+		}
 		if (!genAst(ctx, ast->op.lhso, CAST_ptr)) {
 			dbgTraceAst(ast);
 			return CAST_any;
+		}
+		if (ctx->eval != NULL) {
+			ctx->eval->callee = NULL;
 		}
 		if (!emit(rt, opc_call)) {
 			dbgTraceAst(ast);
 			return CAST_any;
 		}
-	}
-
-	// restore parameter offsets and reset init value
-	int argc = 0;
-	for (symn prm = function->params; prm != NULL; prm = prm->next) {
-		prm->offs = offsets[argc];
-		prm->init = values[argc];
-		argc += 1;
 	}
 
 	if (resultPos != resultOffs && function->params->size > 0) {
@@ -1376,6 +1621,37 @@ static ccKind genCall(ccContext ctx, astn ast, ccKind get) {
 	}
 
 	return resultCast;
+}
+/// Generate byte-code for OPER_fnc `a(b)`.
+static ccKind genCall(ccContext ctx, astn ast, ccKind get) {
+	symn function = linkOf(ast->op.lhso, 0);
+	symn params = function != NULL ? function->params : NULL;
+	size_t offsets[maxTokenCount];
+	astn values[maxTokenCount];
+	int argc = 0;
+
+	// save parameter offsets and init value
+	for (symn prm = params; prm != NULL; prm = prm->next) {
+		if (argc >= maxTokenCount) {
+			error(ctx->rt, ast->file, ast->line, ERR_EXPR_TOO_COMPLEX, ast);
+			dbgTraceAst(ast);
+			return CAST_any;
+		}
+		offsets[argc] = prm->offs;
+		values[argc] = prm->init;
+		argc += 1;
+	}
+
+	ccKind result = genCallArgs(ctx, ast, get);
+
+	// restore parameter offsets and reset init value, even if the arguments were not generated
+	argc = 0;
+	for (symn prm = params; prm != NULL; prm = prm->next) {
+		prm->offs = offsets[argc];
+		prm->init = values[argc];
+		argc += 1;
+	}
+	return result;
 }
 
 /// Emit operator based on type: (add, sub, mul, ...)
@@ -1939,7 +2215,7 @@ static ccKind genLogical(ccContext ctx, astn ast) {
 	struct astNode tmp;
 
 	dieif(ast->op.rhso == NULL || ast->op.rhso->kind != OPER_cln, ERR_INTERNAL_ERROR);
-	if (rt->foldConst && eval(ctx, &tmp, ast->op.lhso) == CAST_bit) {
+	if (rt->foldConst && canFold(ctx) && eval(ctx, &tmp, ast->op.lhso) == CAST_bit) {
 		if (!genAst(ctx, bolValue(&tmp) ? ast->op.rhso->op.lhso : ast->op.rhso->op.rhso, CAST_any)) {
 			dbgTraceAst(ast);
 			return CAST_any;
@@ -1985,7 +2261,9 @@ static ccKind genAst(ccContext ctx, astn ast, ccKind get) {
 	rtContext rt = ctx->rt;
 
 	if (ast == NULL || ast->type == NULL) {
-		fatal(ERR_INTERNAL_ERROR);
+		if (ctx->eval == NULL) {
+			fatal(ERR_INTERNAL_ERROR);
+		}
 		return CAST_any;
 	}
 
@@ -2126,6 +2404,29 @@ static ccKind genAst(ccContext ctx, astn ast, ccKind get) {
 			// parenthesised expression: `(value)`
 			if (ast->op.lhso == NULL) {
 				if (!(got = genAst(ctx, ast->op.rhso, get))) {
+					dbgTraceAst(ast);
+					return CAST_any;
+				}
+				break;
+			}
+
+			// compile-time evaluated expression: `static(value)`
+			if (ast->op.lhso->kind == STATIC_kwd) {
+				struct astNode value;
+				switch (eval(ctx, &value, ast->op.rhso)) {
+					default:
+						if (ctx->eval == NULL) {
+							error(rt, ast->file, ast->line, ERR_INVALID_CONST_EXPR, ast->op.rhso);
+						}
+						dbgTraceAst(ast);
+						return CAST_any;
+
+					case CAST_bit:
+					case CAST_i64:
+					case CAST_f64:
+						break;
+				}
+				if (!(got = genAst(ctx, &value, get))) {
 					dbgTraceAst(ast);
 					return CAST_any;
 				}
@@ -2452,6 +2753,10 @@ static ccKind genAst(ccContext ctx, astn ast, ccKind get) {
 
 		case TOKEN_var: {                // var, func, type, enum, alias
 			symn var = ast->id.link;
+			if (ctx->eval != NULL && isTypename(var) && !isStatic(var)) {
+				// the declaration of the record is not finished, its size is not known: `struct T { static assert(sizeof(T) > 0); }`
+				return CAST_any;
+			}
 			dieif(isTypename(var) && !isStatic(var), ERR_INTERNAL_ERROR);	// types are static
 			dieif(isFunction(var) && !isStatic(var), ERR_INTERNAL_ERROR);	// functions are static
 
@@ -2459,6 +2764,11 @@ static ccKind genAst(ccContext ctx, astn ast, ccKind get) {
 				if (isStatic(var) || isInline(var)) {
 					// static variables are already generated.
 					dbgInfo("%?s:%?u: not a variable declaration: %T", ast->file, ast->line, var);
+				}
+				else if (ctx->eval != NULL && !evalSave(ctx, var)) {
+					// the variable is local to the function generated for the evaluation
+					dbgTraceAst(ast);
+					return CAST_any;
 				}
 				else if (!(got = genDeclaration(ctx, var, get))) {
 					dbgTraceAst(ast);
@@ -2658,6 +2968,713 @@ static ccKind genAst(ccContext ctx, astn ast, ccKind get) {
 	return got;
 }
 
+/// Generate the bytecode of a function.
+static int genFunction(ccContext ctx, symn fun) {
+	rtContext rt = ctx->rt;
+	size_t jumps = ctx->jumps.cnt;
+	size_t offs = 0;
+	// recalculate the offsets of the parameters
+	for (symn param = fun->params; param != NULL; param = param->next) {
+		if (isStatic(param)) {
+			fatal(ERR_INTERNAL_ERROR);
+			return 0;
+		}
+		if (param->size == 0) {
+			param->size = padOffset(param->type->size, vm_stk_align);
+		}
+		param->offs = offs += param->size;
+	}
+
+	// function starts here
+	fun->offs = emit(rt, markIP);
+	size_t dbgStmt = rt->dbg ? rt->dbg->statements.cnt : 0;
+
+	// reset the stack size and max jump
+	fixJump(rt, 0, fun->offs, vm_ref_size + argsSize(fun));
+
+	// the body of a pure function can use only pure functions and constants, see: isPureUsage
+	symn owner = ctx->owner;
+	ctx->owner = fun;
+	int generated = genAst(ctx, fun->init, CAST_vid) != CAST_any;
+	ctx->owner = owner;
+	if (!generated) {
+		error(rt, fun->file, fun->line, ERR_EMIT_FUNCTION, fun);
+#ifdef DEBUGGING
+		size_t end = emit(rt, markIP);
+		for (size_t n = fun->offs; n <= end; ) {
+			unsigned char *ip = nextOpc(rt, &n, NULL);
+			if (ip == NULL) {
+				// invalid offset
+				break;
+			}
+			size_t pc = vmOffset(rt, ip);
+			printFmt(stdout, NULL, "%06x  %.9A\n", pc, ip);
+		}
+#endif
+		return 0;
+	}
+
+	if (stkOffset(rt, 0) != vm_ref_size + argsSize(fun)) {
+		error(rt, fun->file, fun->line, ERR_EMIT_FUNCTION, fun);
+		return 0;
+	}
+
+	// mark the end of the generated function body
+	size_t endBody = emit(rt, markIP);
+
+	// remove the last (drop; ret) instructions if possible
+	if (testOcp(rt, rt->vm.pc, opc_spc, NULL)) {
+		size_t pc = fun->offs;
+		for (size_t i = pc; i < rt->vm.pc; ) {
+			pc = i;
+			if (!nextOpc(rt, &i, NULL)) {
+				fatal(ERR_INTERNAL_ERROR);
+				return 0;
+			}
+		}
+		if (rt->vm.px < pc && testOcp(rt, pc, opc_jmpi, NULL)) {
+			// it is safe to remove the last opcode (clear stack)
+			if (rollbackPc(rt)) {
+				rt->vm.pc = pc;
+			}
+		}
+	}
+	// last instruction of a function must be: ret
+	if (!testOcp(rt, rt->vm.pc, opc_jmpi, NULL)) {
+		if (fun->params->type != ctx->type_vid) {
+			error(rt, fun->file, fun->line, ERR_EMIT_FUNCTION_NO_RET, fun);
+			return 0;
+		}
+		if (!emit(rt, opc_jmpi)) {
+			error(rt, fun->file, fun->line, ERR_EMIT_FUNCTION, fun);
+			return 0;
+		}
+	}
+	if (ctx->jumps.cnt > jumps) {
+		jumpToFix jmp = getBuff(&ctx->jumps, jumps);
+		fatal(ERR_INTERNAL_ERROR": invalid jump: `%t`", jmp->node);
+	}
+	fun->size = emit(rt, markIP) - fun->offs;
+	fun->kind |= ATTR_stat;
+
+	if (rt->dbg != NULL) {
+		size_t end = emit(rt, markIP);
+		// no debug statement generated for this symbol, probably is an empty function
+		// or an extra return was generated at the end of a void function.
+		if (dbgStmt == rt->dbg->statements.cnt || endBody < end) {
+			addDbgStatement(rt, fun->offs, end, fun->tag);
+		}
+		for (size_t i = dbgStmt; i < rt->dbg->statements.cnt; i++) {
+			dbgn dbg = getBuff(&rt->dbg->statements, i);
+			dbg->fun = fun;
+		}
+	}
+
+	return 1;
+}
+
+/// Stop the evaluation: the expression is not a constant.
+static inline vmError evalStop(struct evalContextRec *eval, vmError error) {
+	eval->error = error;
+	return error;
+}
+
+/// Check that the accessed memory is inside the given region.
+static inline int evalInside(size_t offs, size_t size, size_t begin, size_t end) {
+	return offs >= begin && offs <= end && size <= end - offs;
+}
+
+/// Monitor the execution of the expression, stop if it does something that is not constant.
+static vmError evalMonitor(dbgContext dbg, vmError error, size_t pc, size_t ss, void *sp, int mode) {
+	struct evalContextRec *eval = (struct evalContextRec *) dbg;
+	rtContext rt = dbg->rt;
+	(void) ss;
+
+	if (error != noError) {
+		if (error == divisionByZero && mode == 0) {
+			// floating point division by zero is not an error
+			return noError;
+		}
+		return evalStop(eval, error);
+	}
+	if (eval->base == NULL) {
+		// first call: the stack is empty
+		eval->base = sp;
+	}
+	if (mode != 0) {
+		// enter or leave a function
+		return noError;
+	}
+
+	const size_t stackMin = rt->_end - rt->_mem;
+	const size_t stackTop = (unsigned char *) sp - rt->_mem;
+	const size_t stackEnd = (unsigned char *) eval->base - rt->_mem;
+	if (stackTop < stackMin || stackTop > stackEnd || pc < eval->begin || pc > eval->halt) {
+		return evalStop(eval, illegalState);
+	}
+	if (++eval->steps > maxEvalSteps) {
+		// probably an endless loop or recursion
+		return evalStop(eval, illegalState);
+	}
+
+	const size_t live = (stackEnd - stackTop) / vm_stk_align;
+	const vmInstruction ip = vmPointer(rt, pc);
+	const int32_t *stack = sp;
+
+	if (pc == eval->halt) {
+		// the expression is evaluated, stop before halt is invoked
+		if (live != eval->resultSize) {
+			return evalStop(eval, illegalState);
+		}
+		memcpy(&eval->result, sp, live * vm_stk_align);
+		eval->done = 1;
+		return illegalState;
+	}
+
+	// the instruction can use only the values pushed by the expression
+	size_t need = opcode_tbl[ip->opc].stack_in;
+	switch (ip->opc) {
+		default:
+			break;
+
+		case opc_nfc: {
+			libc last = (libc) rt->cc->native->data;
+			libc nfc = NULL;
+			if (ip->rel > 0 && (size_t) ip->rel <= last->offs) {
+				nfc = ((libc *) rt->vm.nfc)[ip->rel];
+			}
+			if (nfc == NULL || nfc->sym == NULL) {
+				return evalStop(eval, illegalInstruction);
+			}
+			if (!isPure(nfc->sym) && !(rt->cc->evalStatement && nfc->sym == rt->cc->libc_dbg)) {
+				// only the statements executed at compile time can raise: `static assert(...)`
+				return evalStop(eval, illegalInstruction);
+			}
+			need = nfc->in;
+			break;
+		}
+
+		case opc_spc:
+			if (ip->rel < 0) {
+				need = -ip->rel / vm_stk_align;
+				break;
+			}
+			if ((size_t) ip->rel > stackTop - stackMin) {
+				return evalStop(eval, stackOverflow);
+			}
+			// uninitialized variables are zero, to have the same result each time
+			memset((unsigned char *) sp - ip->rel, 0, ip->rel);
+			break;
+
+		case opc_ldsp:
+			// only the address of a value pushed by the expression is the same each time
+			// the end of the pushed values is the address of an empty array: `raise(level, trace, message)`
+			need = (ip->rel + vm_stk_align - 1) / vm_stk_align;
+			break;
+
+		case opc_dup1:
+		case opc_set1:
+			need = ip->idx + 1;
+			break;
+
+		case opc_dup2:
+		case opc_set2:
+			need = ip->idx + 2;
+			break;
+
+		case opc_dup4:
+		case opc_set4:
+			need = ip->idx + 4;
+			break;
+
+		case opc_mov1:
+			need = (ip->mov.dst > ip->mov.src ? ip->mov.dst : ip->mov.src) + 1;
+			break;
+
+		case opc_mov2:
+			need = (ip->mov.dst > ip->mov.src ? ip->mov.dst : ip->mov.src) + 2;
+			break;
+
+		case opc_mov4:
+			need = (ip->mov.dst > ip->mov.src ? ip->mov.dst : ip->mov.src) + 4;
+			break;
+	}
+	if (need > live) {
+		return evalStop(eval, illegalMemoryAccess);
+	}
+
+	// memory read and written by the instruction
+	size_t rdOffs = 0, rdSize = 0;
+	size_t wrOffs = 0, wrSize = 0;
+	switch (ip->opc) {
+		default:
+			break;
+
+		case opc_call:
+		case opc_jmpi:
+			// only the functions generated for the evaluation can be invoked
+			if ((size_t) stack[0] < eval->begin || (size_t) stack[0] > eval->halt) {
+				return evalStop(eval, illegalInstruction);
+			}
+			break;
+
+		case opc_ldis1:
+		case opc_ldiu1:
+			rdOffs = stack[0];
+			rdSize = 1;
+			break;
+
+		case opc_ldis2:
+		case opc_ldiu2:
+			rdOffs = stack[0];
+			rdSize = 2;
+			break;
+
+		case opc_ldi4:
+			rdOffs = stack[0];
+			rdSize = 4;
+			break;
+
+		case opc_ldi8:
+			rdOffs = stack[0];
+			rdSize = 8;
+			break;
+
+		case opc_ldiq:
+			rdOffs = stack[0];
+			rdSize = 16;
+			break;
+
+		case opc_sti1:
+			wrOffs = stack[0];
+			wrSize = 1;
+			break;
+
+		case opc_sti2:
+			wrOffs = stack[0];
+			wrSize = 2;
+			break;
+
+		case opc_sti4:
+			wrOffs = stack[0];
+			wrSize = 4;
+			break;
+
+		case opc_sti8:
+			wrOffs = stack[0];
+			wrSize = 8;
+			break;
+
+		case opc_stiq:
+			wrOffs = stack[0];
+			wrSize = 16;
+			break;
+
+		case opc_ld32:
+			rdOffs = ip->rel;
+			rdSize = 4;
+			break;
+
+		case opc_ld64:
+			rdOffs = ip->rel;
+			rdSize = 8;
+			break;
+
+		case opc_ld128:
+			rdOffs = ip->rel;
+			rdSize = 16;
+			break;
+
+		case opc_st32:
+			wrOffs = ip->rel;
+			wrSize = 4;
+			break;
+
+		case opc_st64:
+			wrOffs = ip->rel;
+			wrSize = 8;
+			break;
+
+		case opc_st128:
+			wrOffs = ip->rel;
+			wrSize = 16;
+			break;
+
+		case opc_move:
+			if (ip->rel < 0) {
+				rdOffs = stack[1];
+				wrOffs = stack[0];
+				rdSize = wrSize = -ip->rel;
+			}
+			else {
+				rdOffs = stack[0];
+				wrOffs = stack[1];
+				rdSize = wrSize = ip->rel;
+			}
+			break;
+	}
+	// the variable initialized by the evaluation can be read and written
+	const size_t varBeg = eval->variable != NULL ? eval->variable->offs : 0;
+	const size_t varEnd = eval->variable != NULL ? varBeg + eval->variable->size : 0;
+	if (rdSize > 0 && !evalInside(rdOffs, rdSize, 1, eval->limit) && !evalInside(rdOffs, rdSize, varBeg, varEnd)) {
+		// not a constant (string, type, ...), then it must be a value pushed by the expression
+		if (!evalInside(rdOffs, rdSize, stackTop, stackEnd)) {
+			// or a constant initialized at compile time
+			if (!evalInside(rdOffs, rdSize, rt->cc->constBeg, rt->cc->constEnd)) {
+				return evalStop(eval, illegalMemoryAccess);
+			}
+		}
+	}
+	if (wrSize > 0 && !evalInside(wrOffs, wrSize, stackMin, stackEnd)) {
+		// only the stack of the expression can be written
+		if (!evalInside(wrOffs, wrSize, varBeg, varEnd)) {
+			return evalStop(eval, illegalMemoryAccess);
+		}
+	}
+	return noError;
+}
+
+/// Begin the evaluation: save the state of the code generator, the code is generated into the free memory.
+static int evalEnter(ccContext ctx, struct evalContextRec *frame, symn variable) {
+	rtContext rt = ctx->rt;
+
+	memset(frame, 0, offsetOf(struct evalContextRec, saved));
+	frame->state.beg = rt->_beg;
+	frame->state.pc = rt->vm.pc;
+	frame->state.px = rt->vm.px;
+	frame->state.ss = rt->vm.ss;
+	frame->state.jumps = ctx->jumps.cnt;
+	frame->state.file = ctx->file;
+	frame->state.line = ctx->line;
+	frame->state.errors = rt->errors;
+	frame->state.silenced = ctx->silenced;
+	frame->state.dbg = rt->dbg;
+	frame->state.main = rt->main;
+	frame->state.nfc = rt->vm.nfc;
+
+	rt->_beg = padPointer(rt->_beg, vm_mem_align);
+	if (rt->_beg + 64 * vm_stk_align >= rt->_end) {
+		rt->_beg = frame->state.beg;
+		return 0;
+	}
+	if (rt->vm.nfc == NULL) {
+		// the compiler is still parsing: make the native functions invokable, see: vmInit
+		libc last = (libc) ctx->native->data;
+		libc *calls = (libc *) rt->_beg;
+		size_t count = last->offs + 1;
+		if (count * sizeof(libc) >= (size_t) (rt->_end - rt->_beg)) {
+			rt->_beg = frame->state.beg;
+			return 0;
+		}
+		memset(calls, 0, count * sizeof(libc));
+		for (list lst = ctx->native; lst != NULL; lst = lst->next) {
+			libc call = (libc) lst->data;
+			calls[call->offs] = call;
+		}
+		rt->_beg += count * sizeof(libc);
+		rt->vm.nfc = calls;
+	}
+
+	frame->dbg.rt = rt;
+	frame->dbg.debug = evalMonitor;
+	frame->outer = ctx->eval;
+	frame->depth = ctx->eval != NULL ? ctx->eval->depth + 1 : 1;
+	frame->variable = variable;
+	frame->limit = vmOffset(rt, rt->vm.nfc);
+
+	// errors are not reported, they mean the expression is not a constant
+	ctx->eval = frame;
+	ctx->silenced = 0;
+	rt->dbg = NULL;
+	frame->begin = emit(rt, markIP);
+	fixJump(rt, 0, frame->begin, -1);
+	return 1;
+}
+
+/// Execute the generated code, the monitor stops it if it is not a constant.
+static int evalExecute(ccContext ctx, struct evalContextRec *frame) {
+	rtContext rt = ctx->rt;
+
+	if (rt->errors != frame->state.errors || rt->vm.ss != frame->state.ss + frame->resultSize) {
+		return 0;
+	}
+	if (!(frame->halt = emitInt(rt, opc_nfc, 0))) {
+		return 0;
+	}
+	if ((unsigned char *) padPointer(rt->_beg, vm_mem_align) + 64 * vm_stk_align >= rt->_end) {
+		// not enough memory to execute
+		return 0;
+	}
+
+	struct symNode entry;
+	memset(&entry, 0, sizeof(entry));
+	entry.kind = ATTR_stat | KIND_fun | CAST_ptr;
+	entry.offs = frame->begin;
+	entry.name = tag_name_temp;
+
+	rt->main = &entry;
+	rt->dbg = &frame->dbg;
+	rt->vm.px = frame->halt;
+	evaluate(rt, frame->begin);
+	rt->main = frame->state.main;
+	return frame->done;
+}
+
+/// End the evaluation: discard the generated code, restore the state of the code generator.
+static void evalLeave(ccContext ctx, struct evalContextRec *frame) {
+	rtContext rt = ctx->rt;
+
+	for (int i = frame->savedCount - 1; i >= 0; i--) {
+		frame->saved[i].sym->offs = frame->saved[i].offs;
+		frame->saved[i].sym->size = frame->saved[i].size;
+	}
+	ctx->jumps.cnt = frame->state.jumps;
+	ctx->file = frame->state.file;
+	ctx->line = frame->state.line;
+	ctx->silenced = frame->state.silenced;
+	ctx->eval = frame->outer;
+	rt->errors = frame->state.errors;
+	rt->main = frame->state.main;
+	rt->dbg = frame->state.dbg;
+	rt->vm.nfc = frame->state.nfc;
+	rt->vm.pc = frame->state.pc;
+	rt->vm.px = frame->state.px;
+	rt->vm.ss = frame->state.ss;
+	rt->_beg = frame->state.beg;
+}
+
+/** Evaluate the initializer of a static variable at compile time.
+ * The memory of the variable must be allocated, on success it contains the value of the variable.
+ * @param ctx Compiler context.
+ * @param variable The static variable to be initialized.
+ * @return non zero if the variable is initialized, no code is needed to initialize it at run time.
+ */
+static int evalVariable(ccContext ctx, symn variable) {
+	struct evalContextRec frame;
+	rtContext rt = ctx->rt;
+
+	if (!rt->foldConst || ctx->native == NULL || ctx->eval != NULL) {
+		return 0;
+	}
+	if (!isVariable(variable) || !isStatic(variable) || isInvokable(variable)) {
+		return 0;
+	}
+	if (variable->init == NULL || variable->offs == 0 || variable->size == 0) {
+		// uninitialized variables are reported when the code is generated
+		return 0;
+	}
+
+	memset(vmPointer(rt, variable->offs), 0, variable->size);
+	if (!evalEnter(ctx, &frame, variable)) {
+		return 0;
+	}
+	int success = genDeclaration(ctx, variable, CAST_vid) != CAST_any;
+	if (success && ctx->silenced != 0) {
+		// the warnings are reported when the code is generated
+		success = 0;
+	}
+	if (success && !evalExecute(ctx, &frame)) {
+		success = 0;
+	}
+	evalLeave(ctx, &frame);
+
+	if (!success) {
+		// may be partially initialized
+		memset(vmPointer(rt, variable->offs), 0, variable->size);
+		return 0;
+	}
+	dbgInfo("%?s:%?u: %.T is constant(@%06x)", variable->file, variable->line, variable, variable->offs);
+	return 1;
+}
+
+ccKind eval(ccContext ctx, astn res, astn ast) {
+	struct evalContextRec frame;
+	struct astNode temp;
+	rtContext rt = ctx->rt;
+
+	if (ast == NULL || ast->type == NULL) {
+		fatal(ERR_INTERNAL_ERROR);
+		return CAST_any;
+	}
+
+	if (res == NULL) {
+		// result may be null(not needed)
+		res = &temp;
+	}
+
+	symn type = ast->type;
+	if (isEnumType(type)) {
+		type = type->type;
+	}
+	ccKind cast = CAST_any;
+	size_t size = 0;
+	switch (castOf(type)) {
+		default:
+			fatal(ERR_INTERNAL_ERROR);
+			return CAST_any;
+
+		case CAST_bit:
+			cast = CAST_bit;
+			size = vm_stk_align;
+			break;
+
+		case CAST_i32:
+		case CAST_u32:
+		case CAST_i64:
+		case CAST_u64:
+			cast = CAST_i64;
+			size = sizeof(int64_t);
+			break;
+
+		case CAST_f32:
+		case CAST_f64:
+			cast = CAST_f64;
+			size = sizeof(float64_t);
+			break;
+
+		case CAST_ptr:
+			cast = CAST_ptr;
+			size = vm_ref_size;
+			break;
+
+		case CAST_vid:
+		case CAST_val:
+		case CAST_arr:
+		case CAST_var:
+		case CAST_obj:
+			dbgInfo("not evaluable: %t", ast);
+			return CAST_any;
+	}
+
+	if (ast->kind == TOKEN_val) {
+		// literals are constants
+		if (res != ast) {
+			*res = *ast;
+		}
+		res->type = type;
+		return cast;
+	}
+
+	int depth = ctx->eval != NULL ? ctx->eval->depth + 1 : 1;
+	if (ctx->native == NULL || depth > maxEvalDepth) {
+		// can not be evaluated
+		return CAST_any;
+	}
+	if (cast == CAST_ptr && res == ast) {
+		// references can not be replaced with their values
+		return CAST_any;
+	}
+	symn link = linkOf(ast, 1);
+	if (link != NULL && isTypename(link) && cast != CAST_ptr) {
+		// typename is a reference, not a value
+		return CAST_any;
+	}
+
+	// generate, execute, then discard the expression
+	if (!evalEnter(ctx, &frame, NULL)) {
+		return CAST_any;
+	}
+	frame.resultSize = size / vm_stk_align;
+	frame.ast = ast;
+	int success = genAst(ctx, ast, cast) == cast;
+	if (success && !evalExecute(ctx, &frame)) {
+		success = 0;
+	}
+	evalLeave(ctx, &frame);
+
+	if (frame.error == divisionByZero) {
+		error(rt, ast->file, ast->line, "Division by zero: %t", ast);
+		return CAST_any;
+	}
+	if (!success) {
+		return CAST_any;
+	}
+	if (cast == CAST_ptr && frame.result.ref >= frame.limit) {
+		// reference to something which is not a constant
+		return CAST_any;
+	}
+
+	if (res == ast) {
+		// replace the expression with its value
+		if (rt->vm.nfc == NULL && token_tbl[res->kind].args) {
+			recycle(ctx, res->op.lhso);
+			recycle(ctx, res->op.rhso);
+		}
+		memset(&res->stmt, 0, sizeof(res->stmt));
+	}
+	else {
+		memset(res, 0, sizeof(struct astNode));
+		res->file = ast->file;
+		res->line = ast->line;
+	}
+
+	res->kind = TOKEN_val;
+	res->type = type;
+	switch (cast) {
+		default:
+			fatal(ERR_INTERNAL_ERROR);
+			return CAST_any;
+
+		case CAST_bit:
+			res->cInt = frame.result.i32 != 0;
+			break;
+
+		case CAST_i64:
+			res->cInt = frame.result.i64;
+			break;
+
+		case CAST_f64:
+			res->cFlt = frame.result.f64;
+			break;
+
+		case CAST_ptr:
+			res->cInt = frame.result.ref;
+			break;
+	}
+	return cast;
+}
+
+int evalStatement(ccContext ctx, astn ast) {
+	struct evalContextRec frame;
+	rtContext rt = ctx->rt;
+
+	if (ast == NULL || ast->type == NULL) {
+		return 0;
+	}
+	if (ctx->native == NULL || ctx->eval != NULL) {
+		// can not be executed
+		return 0;
+	}
+	if (!evalEnter(ctx, &frame, NULL)) {
+		return 0;
+	}
+
+	// messages are reported at the location of the statement
+	ctx->file = ast->file;
+	ctx->line = ast->line;
+	ctx->raised = 0;
+	frame.ast = ast;
+	int success = genAst(ctx, ast, CAST_vid) == CAST_vid;
+	if (success) {
+		ctx->evalStatement = 1;
+		success = evalExecute(ctx, &frame);
+		ctx->evalStatement = 0;
+	}
+	evalLeave(ctx, &frame);
+
+	if (ctx->raised > 0) {
+		// the execution may be aborted by the raised error
+		rt->errors += ctx->raised;
+		ctx->raised = 0;
+		return 1;
+	}
+	if (frame.error == divisionByZero) {
+		error(rt, ast->file, ast->line, "Division by zero: %t", ast);
+		return 1;
+	}
+	return success;
+}
+
 /** Reserve the memory for the object values of an enumeration, after the table of the values.
  * The instances are created by the initializer of the table: `.values[i] = object.init(type, memory)`.
  * @param ctx Compiler context.
@@ -2704,7 +3721,7 @@ int ccGenCode(ccContext ctx, int debug) {
 	}
 
 	// leave the global scope.
-	rt->main = install(ctx, ".main", ATTR_stat | KIND_fun, ctx->type_fun->size, ctx->type_fun, ctx->root);
+	rt->main = install(ctx, tag_name_main, ATTR_stat | KIND_fun, ctx->type_fun->size, ctx->type_fun, ctx->root);
 	ctx->scope = leave(ctx, ctx->genStaticGlobals ? ATTR_stat | KIND_def : KIND_def, 0, 0, NULL, NULL);
 	dieif(ctx->scope != ctx->global, ERR_INTERNAL_ERROR);
 
@@ -2714,6 +3731,8 @@ int ccGenCode(ccContext ctx, int debug) {
 	 *		// ...
 	 *	}
 	 *	// variable `g` must be generated before function `f` is generated
+	 *	static int t[8] = {...(int i) { static int s = 3; return i * s; }};
+	 *	// the generator and variable `s` must be generated and initialized before variable `t`
 	 */
 	if (ctx->global != NULL) {
 		symn prevGlobal = NULL;
@@ -2722,7 +3741,12 @@ int ccGenCode(ccContext ctx, int debug) {
 			symn prevInner = NULL;
 
 			for (symn inner = global; inner != NULL; inner = inner->global) {
-				if (inner->owner == global && !isInline(inner)) {
+				// declared inside the initializer of a member: owned by the type
+				symn owner = inner->owner;
+				while (owner != NULL && owner != global && isVariable(owner) && !isStatic(owner)) {
+					owner = owner->owner;
+				}
+				if (owner == global && !isInline(inner)) {
 					// logif(">", "global `%T` must be generated before `%T`", inner, global);
 					if (prevGlobal == NULL || prevInner == NULL) {
 						// the first globals are the builtin types, so we should never get here
@@ -2756,6 +3780,7 @@ int ccGenCode(ccContext ctx, int debug) {
 	}
 
 	// values of enumerations are in the read only memory, initialized when the code is generated
+	const size_t constBeg = vmOffset(rt, rt->_beg);
 	for (symn var = ctx->global; var; var = var->global) {
 		if (!isEnumTable(var)) {
 			continue;
@@ -2782,6 +3807,40 @@ int ccGenCode(ccContext ctx, int debug) {
 			return -3;
 		}
 		dbgInfo("Enum `%T` offs: %d, size: %d", var, var->offs, var->size);
+	}
+
+	// constants: static immutable variables, if their initializer can be evaluated at compile time
+	rt->_beg = padPointer(rt->_beg, vm_mem_align);
+	ctx->constBeg = ctx->constEnd = vmOffset(rt, rt->_beg);
+	for (symn var = ctx->global; var; var = var->global) {
+		if (!isVariable(var) || !isStatic(var) || isMutable(var) || isEnumTable(var)) {
+			continue;
+		}
+		dieif(var->offs != 0, "Error `%T` offs: %d", var, var->offs);    // already generated ?
+		if (var->size <= 0) {
+			continue;
+		}
+
+		unsigned char *beg = rt->_beg;
+		rt->_beg = padPointer(rt->_beg, vm_mem_align);
+		if (rt->_beg + var->size >= rt->_end) {
+			rt->_beg = beg;
+			continue;
+		}
+		var->offs = vmOffset(rt, rt->_beg);
+		rt->_beg += var->size;
+
+		// the value can be written only by the initializer, the previous constants are read only
+		rt->vm.ro = var->offs;
+		if (!evalVariable(ctx, var)) {
+			// not a constant: allocate it with the variables, initialize it at run time
+			rt->_beg = beg;
+			var->offs = 0;
+			continue;
+		}
+		// the following constants can be initialized using its value
+		ctx->constEnd = vmOffset(rt, rt->_beg);
+		dbgInfo("Const `%T` offs: %d, size: %d", var, var->offs, var->size);
 	}
 
 	//~ read only memory ends here.
@@ -2816,105 +3875,20 @@ int ccGenCode(ccContext ctx, int debug) {
 			continue;
 		}
 
+		if (isVariable(var) && var->offs != 0) {
+			// constant, initialized at compile time
+			continue;
+		}
+
 		dieif(var->offs != 0, "Error `%T` offs: %d", var, var->offs);    // already generated ?
 
 		// align memory. Speed up read, write and execution.
 		rt->_beg = padPointer(rt->_beg, vm_mem_align);
 
 		if (isFunction(var)) {
-			size_t offs = 0;
-			// recalculate the offsets of the parameters
-			for (symn param = var->params; param != NULL; param = param->next) {
-				if (isStatic(param)) {
-					fatal(ERR_INTERNAL_ERROR);
-					continue;
-				}
-				if (param->size == 0) {
-					param->size = padOffset(param->type->size, vm_stk_align);
-				}
-				param->offs = offs += param->size;
-			}
-
-			// function starts here
-			var->offs = emit(rt, markIP);
-			size_t dbgStmt = rt->dbg ? rt->dbg->statements.cnt : 0;
-
-			// reset the stack size and max jump
-			fixJump(rt, 0, var->offs, vm_ref_size + argsSize(var));
-
-			if (!genAst(ctx, var->init, CAST_vid)) {
-				error(rt, var->file, var->line, ERR_EMIT_FUNCTION, var);
-#ifdef DEBUGGING
-				size_t end = emit(rt, markIP);
-				for (size_t n = var->offs; n <= end; ) {
-					unsigned char *ip = nextOpc(rt, &n, NULL);
-					if (ip == NULL) {
-						// invalid offset
-						break;
-					}
-					size_t pc = vmOffset(rt, ip);
-					printFmt(stdout, NULL, "%06x  %.9A\n", pc, ip);
-				}
-#endif
+			if (!genFunction(ctx, var)) {
 				continue;
 			}
-
-			if (stkOffset(rt, 0) != vm_ref_size + argsSize(var)) {
-				error(rt, var->file, var->line, ERR_EMIT_FUNCTION, var);
-				continue;
-			}
-
-			// mark the end of the generated function body
-			size_t endBody = emit(rt, markIP);
-
-			// remove the last (drop; ret) instructions if possible
-			if (testOcp(rt, rt->vm.pc, opc_spc, NULL)) {
-				size_t pc = var->offs;
-				for (size_t i = pc; i < rt->vm.pc; ) {
-					pc = i;
-					if (!nextOpc(rt, &i, NULL)) {
-						fatal(ERR_INTERNAL_ERROR);
-						return -1;
-					}
-				}
-				if (rt->vm.px < pc && testOcp(rt, pc, opc_jmpi, NULL)) {
-					// it is safe to remove the last opcode (clear stack)
-					if (rollbackPc(rt)) {
-						rt->vm.pc = pc;
-					}
-				}
-			}
-			// last instruction of a function must be: ret
-			if (!testOcp(rt, rt->vm.pc, opc_jmpi, NULL)) {
-				if (var->params->type != ctx->type_vid) {
-					error(rt, var->file, var->line, ERR_EMIT_FUNCTION_NO_RET, var);
-					continue;
-				}
-				if (!emit(rt, opc_jmpi)) {
-					error(rt, var->file, var->line, ERR_EMIT_FUNCTION, var);
-					continue;
-				}
-			}
-			if (ctx->jumps.cnt > 0) {
-				jumpToFix jmp = getBuff(&ctx->jumps, 0);
-				fatal(ERR_INTERNAL_ERROR": invalid jump: `%t`", jmp->node);
-			}
-			var->size = emit(rt, markIP) - var->offs;
-			var->kind |= ATTR_stat;
-
-			if (rt->dbg != NULL) {
-				size_t end = emit(rt, markIP);
-				// no debug statement generated for this symbol, probably is an empty function
-				// or an extra return was generated at the end of a void function.
-				if (dbgStmt == rt->dbg->statements.cnt || endBody < end) {
-					addDbgStatement(rt, var->offs, end, var->tag);
-				}
-				for (size_t i = dbgStmt; i < rt->dbg->statements.cnt; i++) {
-					dbgn dbg = getBuff(&rt->dbg->statements, i);
-					dbg->fun = var;
-				}
-			}
-
 			rt->vm.cs += var->size;
 		}
 		else if (isVariable(var)) {
@@ -2981,6 +3955,16 @@ int ccGenCode(ccContext ctx, int debug) {
 		}
 	}
 
+	// the values of the enumerations are constants from now on
+	ctx->constBeg = constBeg;
+
+	// execute the static statements: `static assert(...)`, the constants and functions are generated
+	for (astn stmt = ctx->staticHead; stmt != NULL; stmt = stmt->next) {
+		if (!evalStatement(ctx, stmt)) {
+			error(rt, stmt->file, stmt->line, ERR_INVALID_CONST_EXPR, stmt->stmt.stmt);
+		}
+	}
+
 	size_t dbgStmt = rt->dbg ? rt->dbg->statements.cnt : 0;
 	rt->main->offs = emit(rt, markIP);
 	if (ctx->root != NULL) {
@@ -2992,6 +3976,10 @@ int ccGenCode(ccContext ctx, int debug) {
 		// generate static variable initializations
 		for (symn var = ctx->global; var; var = var->global) {
 			if (!isVariable(var) || isEnumTable(var)) {
+				continue;
+			}
+			if (evalInside(var->offs, var->size, ctx->constBeg, ctx->constEnd) || evalVariable(ctx, var)) {
+				// initialized at compile time
 				continue;
 			}
 			int errors = rt->errors;

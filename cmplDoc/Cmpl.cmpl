@@ -21,6 +21,7 @@ inline "./expr.logical.cmpl";
 inline "./expr.primary.cmpl";
 inline "./expr.precedence.cmpl";
 inline "./expr.inline.emit.cmpl";
+inline "./expr.static.cmpl";
 
 /** # Statements
 Statements are the basic blocks of a program.
@@ -38,6 +39,7 @@ inline "./stmt.return.cmpl";
 inline "./stmt.inline.file.cmpl";
 inline "./stmt.declaration.cmpl";
 inline "./stmt.expression.cmpl";
+inline "./stmt.expression.static.cmpl";
 
 /** # Declarations
 Declaration adds new variables, functions or types to the program.
@@ -48,6 +50,7 @@ inline "./decl.array.multidim.cmpl";
 inline "./decl.array.literal.cmpl";
 inline "./decl.array.slicing.cmpl";
 inline "./decl.function.cmpl";
+inline "./decl.function.pure.cmpl";
 inline "./decl.function.constructor.cmpl";
 inline "./decl.function.reflection.cmpl";
 inline "./decl.enum.cmpl";

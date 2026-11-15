@@ -1,6 +1,6 @@
 /// debug view to count draws
 struct DebugView: View {
-	char text[64] = null;
+	char text[64] = {};
 
 	int64 durations[32];
 	int64 started = 0;

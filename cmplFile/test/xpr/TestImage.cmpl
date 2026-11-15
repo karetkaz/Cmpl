@@ -234,7 +234,7 @@ struct TestImage: Evaluator {
 	}
 }
 
-int32 size = 512;
+int32 size = 32;
 
 char equationYinYang[] = "\
 h = x * x + y * y, h > 1 || (

@@ -543,6 +543,16 @@ void printFmt(FILE *out, const char **esc, const char *fmt, ...) {
 
 void print_log(rtContext ctx, raiseLevel level, const char *file, int line, struct nfcArgArr details, const char *msg, va_list vaList) {
 	FILE *out = ctx == NULL ? stdout : ctx->logFile;
+	if (ctx != NULL && ctx->cc && ctx->cc->eval != NULL) {
+		// compile time evaluation is silent, any error means the expression is not a constant
+		if (level <= raiseError) {
+			ctx->errors += 1;
+		}
+		else if (level < raiseInfo) {
+			ctx->cc->silenced += 1;
+		}
+		return;
+	}
 	if (out == NULL) {
 		return;
 	}
@@ -807,10 +817,11 @@ void printSym(FILE *out, const char **esc, symn sym, dmpMode mode, int indent) {
 		if (isStatic(sym)) {
 			printFmt(out, esc, "%s", "static ");
 		}
-		if (isMutable(sym) != 0) {
+		if (isMutable(sym) && !isInvokable(sym)) {
+			// mutable function means it is not pure
 			printFmt(out, esc, "%s", "mutable ");
 		}
-		if (isOptional(sym) != 0) {
+		if (isOptional(sym)) {
 			printFmt(out, esc, "%s", "optional ");
 		}
 	}
@@ -979,7 +990,8 @@ void printAst(FILE *out, const char **esc, astn ast, dmpMode mode, int indent) {
 			}
 
 			printFmt(out, esc, "%s", " (");
-			if (ast->stmt.init != NULL) {
+			if (ast->stmt.init != NULL && kind != STMT_sif) {
+				// the init of a static if is the value of its condition
 				printAst(out, esc, ast->stmt.init, mode, exprLevel);
 				printFmt(out, esc, "%s", "; ");
 			}

@@ -19,6 +19,9 @@ inline "./lang/init.variable.cmpl";
 
 // Functions
 inline "./lang/function.cmpl";
+inline "./lang/pure.function.cmpl";
+inline "./lang/static.statement.cmpl";
+inline "./lang/static.expression.cmpl";
 inline "./lang/reflect.basic.cmpl";
 //inline "./lang/reflect.globals.cmpl";
 inline "./lang/reflect.serialize.cmpl";

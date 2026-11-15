@@ -455,7 +455,7 @@ size_t vmInit(rtContext ctx, vmError onHalt(nfcContext)) {
 			memset(sym, 0, sizeof(struct symNode));
 			sym->kind = ATTR_stat | KIND_fun | CAST_ptr;
 			sym->offs = vmOffset(ctx, ctx->_beg);
-			sym->name = ".main";
+			sym->name = tag_name_main;
 			ctx->main = sym;
 		}
 	}

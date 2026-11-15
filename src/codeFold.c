@@ -9,7 +9,7 @@ static int removeInstruction(rtContext ctx, size_t offs) {
 	vmInstruction ip = vmPointer(ctx, offs);
 	unsigned char *dst = (unsigned char *)ip;
 	size_t size = opcode_tbl[ip->opc].size;
-	memcpy(dst, dst + size, ctx->_beg - dst);
+	memmove(dst, dst + size, ctx->_beg - dst);
 	ctx->_beg -= size;
 	ctx->vm.pc = ctx->_beg - ctx->_mem;
 	return 1;

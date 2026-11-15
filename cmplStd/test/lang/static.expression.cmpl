@@ -1,0 +1,87 @@
+// test the compile-time evaluated expressions: `static(value)`
+
+int32 staticExprSum!(int32 n) {
+	int32 result = 0;
+	for (int32 i = 1; i <= n; i += 1) {
+		result += i;
+	}
+	return result;
+}
+
+inline staticExprInline = 5;
+static int32 staticExprConst! = staticExprSum(4);
+enum: int32 {
+	staticExprEnum: 7,
+}
+
+// literals, inline expressions, static constants, enumerated values and pure functions
+int32 staticExprA = static(3 + 9);
+int32 staticExprB = static(staticExprInline + 9);
+int32 staticExprC = static(staticExprConst + 9);
+int32 staticExprD = static(staticExprEnum + 9);
+int32 staticExprE = static(staticExprSum(10));
+assert(staticExprA == 12);
+assert(staticExprB == 14);
+assert(staticExprC == 19);
+assert(staticExprD == 16);
+assert(staticExprE == 55);
+
+// the type of the expression is the type of the value
+bool staticExprBool = static(staticExprSum(3) == 6);
+int64 staticExprLong = static(int64(1) << 40);
+float64 staticExprFlt = static(float64.sqrt(144.) / 8);
+uint32 staticExprSize = static(sizeof(int64) * 2);
+assert(staticExprBool);
+assert(staticExprLong == 1099511627776);
+assert(staticExprFlt == 1.5);
+assert(staticExprSize == 16);
+
+// used inside of expressions, arguments and functions
+int32 staticExprArg = 4;
+int32 staticExprMixed = staticExprArg * static(staticExprSum(4)) + static(2);
+assert(staticExprMixed == 42);
+assert(staticExprSum(static(staticExprInline - 1)) == 10);
+
+int32 staticExprFun(int32 n) {
+	return n + static(staticExprSum(100));
+}
+assert(staticExprFun(1) == 5051);
+
+// used in constant expressions and static statements
+static int32 staticExprNested! = static(staticExprSum(2)) + 1;
+int32 staticExprArray[static(staticExprSum(3))] = {};
+static if (static(staticExprInline) == 5) {
+	inline staticExprIf = 1;
+}
+static assert(static(staticExprNested) == 4);
+assert(staticExprArray.length == 6);
+assert(staticExprIf == 1);
+
+// unreachable code is not evaluated
+static if (false) {
+	int32 staticExprSkip = static(staticExprArg);
+}
+
+// tables initialized by a pure generator are constants, even if the generator uses static constants
+static int32 staticExprTable![8] = {
+	...!(int i) {
+		static int32 scale! = staticExprSum(3);
+		return i * scale;
+	}
+};
+static assert(staticExprTable[7] == 42);
+int32 staticExprElement = static(staticExprTable[3] + 1);
+assert(staticExprElement == 19);
+
+int32 staticExprLookup(int32 index) {
+	static uint32 table![5] = {
+		...!(int i) {
+			static float64 max! = float64.exp2(16);
+			return uint64(max * float64.log2(i + 1.));
+		}
+	};
+	static assert(table[1] == 1 << 16);
+	static assert(table[3] == 2 << 16);
+	return table[index];
+}
+assert(staticExprLookup(3) == 2 << 16);

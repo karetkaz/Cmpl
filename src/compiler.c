@@ -40,8 +40,15 @@ const char *const type_name_var = "variant";
 const char *const type_name_obj = "object";
 const char *const type_name_str = ".cstr";
 
-const char *const enum_tag_values = ".values";
-const char *const var_name_str = "null";
+const char *const tag_enum_values = ".values";
+const char *const var_name_null = "null";
+
+// temporary / inaccessible variables
+const char *const tag_name_result = ".result";
+const char *const tag_name_main = ".main";
+const char *const tag_name_type = ".type"; // object type hidden field / for debugging only
+const char *const tag_name_temp = "._";
+
 
 const char *const pluginLibImport = "cmplUnit";
 const char *const pluginLibInstall = "cmplInit";
@@ -53,7 +60,7 @@ static const char *const type_get_file = "pointer file(typename type)";
 static const char *const type_get_line = "int32 line(typename type)";
 static const char *const type_get_name = "pointer name(typename type)";
 static const char *const type_get_base = "typename base(typename type)";
-static const char *const type_ref_size = "int refSize(typename type)";
+static const char *const type_ref_size = "int refSize!(typename type)";
 
 static const char *const type_get_is_ind = "bool isIndirect(typename type)";
 static const char *const type_get_is_opt = "bool isOptional(typename type)";
@@ -296,6 +303,29 @@ static vmError sysRaise(nfcContext ctx) {
 	const char *message = rt->api.nextArg(&al)->ref;
 	struct nfcArgArr details = rt->api.nextArg(&al)->arr;
 
+	ccContext cc = rt->cc;
+	if (cc != NULL && cc->eval != NULL) {
+		// executed by the compiler: `static assert(...)`, report it as the compiler does, without stacktrace
+		struct evalContextRec *eval = cc->eval;
+		int abortExecution = logLevel == raiseFatal;
+		int errors = rt->errors;
+		if (!cc->evalStatement) {
+			return nativeCallError;
+		}
+		if (abortExecution) {
+			logLevel = raiseError;
+		}
+		cc->eval = NULL;
+		raiseStd(rt, logLevel, file, line, details, "%?s", message);
+		cc->eval = eval;
+		// errors are restored when the evaluation ends, count them separately
+		rt->errors = errors;
+		if (logLevel <= raiseError) {
+			cc->raised += 1;
+		}
+		return abortExecution ? nativeCallError : noError;
+	}
+
 	// logging is disabled or log level not reached.
 	if (rt->logFile == NULL || logLevel > (int)rt->logLevel) {
 		return noError;
@@ -329,7 +359,7 @@ int isEnumTable(symn sym) {
 	if (sym == NULL || sym->name == NULL || !isVariable(sym) || !isStatic(sym)) {
 		return 0;
 	}
-	return strcmp(sym->name, enum_tag_values) == 0;
+	return strcmp(sym->name, tag_enum_values) == 0;
 }
 
 static const char *const enm_lookup = "pointer enumLookup(typename type, char name[], bool required)";
@@ -471,7 +501,7 @@ static void install_type(ccContext ctx, ccConfig config) {
 	}
 
 	if (ctx->type_ptr != NULL) {
-		ctx->null_ref = install(ctx, var_name_str, ATTR_stat | ATTR_mut | ATTR_opt | KIND_def | CAST_ptr, 0, ctx->type_ptr, intNode(ctx, 0));
+		ctx->null_ref = install(ctx, var_name_null, ATTR_stat | ATTR_mut | ATTR_opt | KIND_def | CAST_ptr, 0, ctx->type_ptr, intNode(ctx, 0));
 		ctx->null_ref->init->type = ctx->type_ptr;
 		ctx->null_ref->doc = type_doc_builtin;
 	}
@@ -890,7 +920,7 @@ static int install_base(ccContext ctx, ccConfig config, vmError onHalt(nfcContex
 		enter(ctx, NULL, ctx->type_obj);
 
 		symn field;
-		if ((field = install(ctx, ".type", KIND_var | CAST_ptr, vm_ref_size, ctx->type_rec, NULL))) {
+		if ((field = install(ctx, tag_name_type, KIND_var | CAST_ptr, vm_ref_size, ctx->type_rec, NULL))) {
 			field->offs = 0;
 		} else {
 			error = 1;

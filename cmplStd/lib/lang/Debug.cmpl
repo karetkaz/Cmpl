@@ -102,7 +102,7 @@ struct NotEquals {
 }
 
 /// Create a not equals record for inspection from expected and returned
-NotEquals NotEquals(variant expected, variant returned, variant details[]) {
+NotEquals NotEquals!(variant expected, variant returned, variant details[]) {
 	return {
 		expected: expected,
 		returned: returned,

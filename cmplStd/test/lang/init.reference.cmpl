@@ -106,3 +106,25 @@ variant copyPtrFloat64 = ptrFloat64;
 
 // Assign variant to pointer: discards typename and copies reference
 pointer copyVarFloat64 = varFloat64;
+
+// reference initialized with a literal: there is no instance to reference, the variable holds the value
+struct RecordRefInit {
+	int member;
+	int memberInit = 2;
+}
+RecordRefInit recRefConst! = {member: 6};
+assert(recRefConst.member == 6);
+assert(recRefConst.memberInit == 2);
+// recRefConst.member = 3;  // ok: error: constants can not be assigned
+
+int recRefInitLocal(int n) {
+	// the literal can use local variables
+	RecordRefInit const! = {member: n};
+	RecordRefInit mutable& = {member: n + 1};
+	mutable.member += 10;
+	return const.member + const.memberInit + mutable.member;
+}
+int recRefInitLocal7 = recRefInitLocal(7);
+int recRefInitLocal1 = recRefInitLocal(1);
+assert(recRefInitLocal7 == 7 + 2 + 18);
+assert(recRefInitLocal1 == 1 + 2 + 12);

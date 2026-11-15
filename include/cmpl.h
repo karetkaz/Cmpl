@@ -72,6 +72,7 @@ typedef enum {
 	raiseError = -1,
 	raisePrint = 0,
 	raiseWarn = 1,
+	raiseWChar = 7, // todo: empty, multi & overflow character literal
 	raiseWSign = 9, // todo: using signed cast for unsigned value
 	raiseWInit = 9, // todo: invalid initialization (mutable / optional)
 	raiseWEmit = 9, // todo: argument `x` is passed to emit without cast as `Y`
@@ -124,7 +125,7 @@ typedef enum {
 
 
 	// variables should be pure by default (value, constant, immutable) should not change after initialization, no side effect for function
-	ATTR_mut   = 0x0200,        // `mutable` (variable): int var = 0; var += 2;
+	ATTR_mut   = 0x0200,        // `mutable` (variable): int var = 0; var += 2; (function): not pure, declare pure with: int sqr!(int x) { return x * x; }
 	ATTR_opt   = 0x0400,        // `optional` (pass by reference): int nullable? = null;
 
 	ATTR_stat  = 0x0800,        // static attribute (not dynamic, usually computed at compile time)
@@ -358,6 +359,9 @@ static inline int isStatic(symn sym) {
 }
 static inline int isMutable(symn sym) {
 	return (sym->kind & ATTR_mut) != 0;
+}
+static inline int isPure(symn sym) {
+	return (sym->kind & ATTR_mut) == 0;
 }
 static inline int isOptional(symn sym) {
 	return (sym->kind & ATTR_opt) != 0;

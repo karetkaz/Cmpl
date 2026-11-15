@@ -480,6 +480,48 @@ assertEq(3, declInlineSlice.length);
 assertEq('s', declInlineSlice[0]);
 ```
 
+## Static expressions
+When `static` is used as a function, its argument is evaluated by the compiler,
+and the expression is replaced with the resulting value: `int n = static(a + 9);`
+
+The same rules apply as for the constant expressions,
+only literals, inline expressions, enumerated values, static constants and [pure functions](#pure-functions) can be used.
+- it has a single argument, the type of the expression is the type of the argument.
+- if the argument can not be evaluated at compile-time, a compilation error is reported, instead of evaluating it at run-time.
+- only boolean, integer and floating point values can be evaluated.
+- it is evaluated when the code is generated, so the size of every record is known, and the static constants can be used.
+- inside the unreachable block of a `static if`, the expression is not evaluated.
+
+It can be used to ensure that an expensive expression is not evaluated at run-time.
+
+**Example**
+
+```cmpl
+int32 exprStaticSum!(int32 n) {
+	int32 result = 0;
+	for (int32 i = 1; i <= n; i += 1) {
+		result += i;
+	}
+	return result;
+}
+
+inline exprStaticCount = 91;
+
+// evaluated by the compiler
+int32 exprStaticValue = static(exprStaticCount + 9);
+int32 exprStaticTotal = static(exprStaticSum(exprStaticCount + 9));
+
+int32 exprStaticScale(int32 value) {
+	// the generated code contains only the value: 5050
+	return value * static(exprStaticSum(100));
+}
+
+assert(exprStaticValue == 100);
+assert(exprStaticTotal == 5050);
+assert(exprStaticScale(2) == 10100);
+// int32 exprStaticError = static(exprStaticValue + 9);   // compilation error: variables are not constants
+```
+
 # Statements
 Statements are the basic blocks of a program.
 
@@ -797,6 +839,57 @@ assertEq(7, stmtExprCounter);
 // stmtExprCounter * 2;   // compilation warning: not a valid statement (neither assignment nor invocation)
 ```
 
+### Static expression statement
+An invocation statement marked with `static` is executed by the compiler, instead of at run-time: `static assert(size > 0);`
+
+The same rules apply as for the invocation of [pure functions](#pure-functions) in constant expressions,
+except that the statement may report messages with the builtin `raise` function,
+or with one of its aliases: `assert`, `abort`, `error`, `warn`, `info`, `debug`.
+- `abort` and `error` messages are reported as compilation errors, and the compilation fails.
+- `warn`, `info` and `debug` messages are reported as the warnings of the compiler, depending on the log level.
+- the stacktrace is not reported.
+- if the statement can not be executed at compile-time, a compilation error is reported.
+- inside the unreachable block of a `static if`, the statement is not executed.
+- the statements are executed after all the declarations are processed, in the order of their declaration,
+  so the size of the enclosing record is known, and the static constants can be used.
+- no code is generated for the statement, it is not executed again at run-time.
+
+It can be used to validate the constants of a record, or the arguments of a pure function.
+
+**Example**
+
+```cmpl
+struct StmtStaticFixed {
+	int32 bits = 0;
+
+	enum: int32 {
+		precision: 16,
+		one: 1 << precision,
+	}
+
+	// validated by the compiler
+	static assert(precision > 0 && precision <= 30, "precision must be between 1 and 30");
+	static assert(sizeof(StmtStaticFixed) == 4, "must have the size of an int32");
+}
+
+int32 stmtStaticShift!(int32 value, int32 bits) {
+	// when invoked at compile-time, reported as a compilation error
+	assert(bits >= 0 && bits < 32, "invalid shift", bits);
+	return value << bits;
+}
+
+// executed by the compiler
+static stmtStaticShift(1, 20);
+static assert(stmtStaticShift(1, 4) == 16);
+// static stmtStaticShift(1, 40);                   // compilation error: invalid shift: int32(40)
+// static assert(StmtStaticFixed.precision > 16);   // compilation error: assertion failed!
+// static warn("deprecated, use something else");   // compilation warning
+
+int stmtStaticValue = 3;
+// static assert(stmtStaticValue == 3);             // compilation error: variables are not constants
+assert(stmtStaticValue == 3);
+```
+
 # Declarations
 Declaration adds new variables, functions or types to the program.
 
@@ -808,6 +901,11 @@ associated with a value, which may be changed at runtime.
 Variables marked with the `static` attribute point to the same, shared global memory.
 Initialization of all static variables is executed once, when `main` is executed.
 
+If the initializer of a static variable or array can be evaluated at compile-time
+(it uses only constants, static constants initialized at compile-time, and [pure functions](#pure-functions)),
+the compiler initializes it, and no code is executed for it at run-time.
+Immutable (`!`) static variables initialized by the compiler are placed in the read-only memory.
+
 ### References
 Variables marked with one of the following suffixes become references to variables:
 - `?`: optional reference: the reference can be `null` or point to a valid value.
@@ -815,6 +913,15 @@ Variables marked with one of the following suffixes become references to variabl
 - `!`: const reference: the value is read-only through the reference.
 
 A `static` immutable reference (`!`) is a common idiom for constants.
+
+Immutable variables can not be changed, it is a compile-time error to:
+- assign the variable, one of its members or elements: `constant.member = 1;`, `constants[0] = 1;`
+- pass it, one of its members or elements to a mutable reference parameter: `update(&constant.member);`
+- reference it, one of its members or elements as mutable: `int ref& = constants[0];`, `int slice[] = constants;`
+
+Slices and pointers are references: an immutable member of these types
+can be replaced if the record is mutable, but its elements can not be changed through it.
+The mutability of an object variable does not cover the members of the object.
 
 ### Initialization
 A variable can be initialized either by calling an initializer function, or with a literal
@@ -861,6 +968,11 @@ assertEq(2, declVarSecond.instanceNr);
 // a static immutable reference (`!`) is a common idiom for constants
 static float64 declVarConstant! = 3.1415;
 assert(declVarConstant == 3.1415);
+
+// a static lookup table with constant values is initialized by the compiler
+static int32 declVarSquares![4] = { 0, 1, 2 * 2, 3 * 3 };
+static int32 declVarSquareSum! = declVarSquares[2] + declVarSquares[3];
+assertEq(13, declVarSquareSum);
 
 // builtin types like `int` have a default type initializer (`0`)
 int declVarDefaultInt;
@@ -985,6 +1097,7 @@ assertEq(5, declArrWords[2].length);
 - `{...{fill}, x: y}` — fill with a value, then overwrite selected elements.
 - `{...(int idx){eval}}` — fill every element via a generator function.
 - `{...(int idx){eval}, x: y}` — initialize the selected elements first (they must form a contiguous prefix starting at index 0), then fill the remaining elements via the generator.
+- `{...!(int idx){eval}}` — fill every element via a pure generator function, constants are initialized at compile-time.
 
 **Example**
 
@@ -1003,6 +1116,7 @@ float64 declArrLitFillValue[5] = { ...{8} };                                    
 float64 declArrLitFillValueOverwrite[5] = { ...{8}, 3: -9 };                            // {...{fill}, x: y} - fill with a value, then overwrite selected elements
 float64 declArrLitGenerated[5] = { ...(int i) {return i / 5.;} };                       // {...(int idx){eval}} - fill every element via a generator function
 float64 declArrLitGeneratedOverwrite[5] = { ...(int i) {return i / 5.;}, 0: -1, 1: -2 }; // {...(int idx){eval}, x: y} - seed the first elements, then generate the rest
+static float64 declArrLitGeneratedPure![5] = { ...!(int i) {return i * 2.;} };         // {...!(int idx){eval}} - fill every element via a pure generator function
 
 assertEq(0, declArrLitDefault[0]);
 assertEq(2, declArrLitElements[0]);
@@ -1017,6 +1131,7 @@ assertEq(8, declArrLitFillValueOverwrite[0]);
 assertEq(-9, declArrLitFillValueOverwrite[3]);
 assertEq(-1, declArrLitGeneratedOverwrite[0]);
 assertEq(-2, declArrLitGeneratedOverwrite[1]);
+static assert(declArrLitGeneratedPure[4] == 8);
 ```
 
 ### Array slicing
@@ -1098,6 +1213,46 @@ int32 declFunDouble(int32 value) {
 	return value * 2;
 }
 assertEq(10, declFunApply(5, declFunDouble));
+```
+
+### Pure functions
+A function is marked as pure with `!` after its name: `int32 square!(int32 x) { ... }`.
+Pure functions can be invoked in constant expressions: the condition of a `static if`, the length of an array,
+the value of an enumeration, the packing of a record. The compiler executes these invocations at compile-time.
+
+The compiler verifies the body of a pure function, it is an error if the function:
+- uses a static variable, which is not a constant initialized at compile-time.
+- invokes a function, which is not pure, except the builtin `raise` (used by `assert`).
+
+The invocation is a constant only if its execution:
+- reads only constants, its arguments, and its local variables.
+- writes only its local variables.
+- invokes only pure functions, including the pure builtin functions, like `float64.sqrt`.
+- finishes in a limited number of steps.
+
+When invoked at run-time, a pure function behaves like any other function.
+
+**Example**
+
+```cmpl
+int32 declFunFactorial!(int32 n) {
+	if (n < 2) {
+		return 1;
+	}
+	return n * declFunFactorial(n - 1);
+}
+
+// evaluated by the compiler
+static if (declFunFactorial(5) == 120) {
+	inline declFunFactorialIsPure = true;
+}
+int32 declFunPermutations[declFunFactorial(3)] = {};
+assertEq(6, declFunPermutations.length);
+assert(declFunFactorialIsPure);
+
+// evaluated at run-time
+int32 declFunFactorialOf = 6;
+assertEq(720, declFunFactorial(declFunFactorialOf));
 ```
 
 ### Functions with special names
@@ -3546,7 +3701,6 @@ Style used to layout and draw text and views.
 - `align: int32`: Alignment of text in views
 - `padding: int32`: Padding around text in views
 - `font: Image`: The font to be used to draw text
-- `defaultFormat: NumberFormat`: the default number format used for widgets
 - `format: NumberFormat`: Formatting to be used printing numbers, dates, etc
 - `backgroundColor: uint32`: Background color of views
 - `hoveredColor: uint32`: Background color of hovered views

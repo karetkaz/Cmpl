@@ -27,7 +27,6 @@
 #define ERR_INVALID_EXPONENT "no exponent in numeric constant"
 #define ERR_INVALID_NUMBER "invalid numeric constant: '%s'"
 #define WARN_VALUE_OVERFLOW "value overflow"
-#define WARN_EXPONENT_OVERFLOW "exponent overflow"
 
 // char and text
 #define ERR_INVALID_CHARACTER "invalid character: '%c'"
@@ -35,9 +34,9 @@
 #define ERR_INVALID_LITERAL "unclosed '%c' literal"
 #define ERR_INVALID_SUFFIX "invalid suffix in numeric constant '%s'"
 // todo: remove
-#define ERR_EMPTY_CHAR_CONSTANT "empty character constant"
-#define WARN_MULTI_CHAR_CONSTANT "multi character constant"
-#define WARN_CHR_CONST_OVERFLOW "character constant truncated"
+#define WARN_CHAR_CONSTANT_EMPTY "empty character constant"
+#define WARN_CHAR_CONSTANT_MULTI "multi character constant"
+#define WARN_CHAR_CONSTANT_OVERFLOW "character constant truncated"
 
 static const struct {
 	char *name;
@@ -102,7 +101,9 @@ static size_t fillBuffer(lexContext ctx) {
 		return ctx->cnt;
 	}
 
-	memmove(ctx->buff, ctx->ptr, ctx->cnt);
+	if (ctx->cnt > 0) {
+		memmove(ctx->buff, ctx->ptr, ctx->cnt);
+	}
 	ctx->ptr = (char *) ctx->buff;
 
 	void *base = ctx->buff + ctx->cnt;
@@ -474,12 +475,12 @@ static ccToken readText(lexContext ctx, astn tok, int chr) {
 	int multi_line = 0; // multi-line string constant.
 	int start_char = chr; // the literal start character.
 
-	while (chr > 0) {
+	while (chr != -1) {
 		dieif(ptr >= end, ERR_MEMORY_OVERRUN);
 		chr = readChar(ctx);
 
 		// end reached
-		if (chr == start_char) {
+		if (chr == start_char || chr == -1) {
 			break;
 		}
 
@@ -594,7 +595,7 @@ static ccToken readText(lexContext ctx, astn tok, int chr) {
 		}
 		*ptr++ = (char) chr;
 	}
-	*ptr++ = 0;
+	*ptr = 0;
 
 	if (chr != start_char) {
 		error(ctx->rt, tok->file, tok->line, ERR_INVALID_LITERAL, start_char);
@@ -606,17 +607,16 @@ static ccToken readText(lexContext ctx, astn tok, int chr) {
 		int val = 0;
 
 		if (ptr == beg) {
-			error(ctx->rt, tok->file, tok->line, ERR_EMPTY_CHAR_CONSTANT);
-			return tok->kind = TOKEN_any;
+			raise(ctx->rt, raiseWChar, tok->file, tok->line, WARN_CHAR_CONSTANT_EMPTY);
 		}
-		if (ptr > beg + vm_stk_align + 1) {
-			warn(ctx->rt, tok->file, tok->line, WARN_CHR_CONST_OVERFLOW, ptr);
+		else if (ptr > beg + vm_stk_align) {
+			raise(ctx->rt, raiseWChar, tok->file, tok->line, WARN_CHAR_CONSTANT_OVERFLOW, ptr);
 		}
-		else if (ptr > beg + ctx->cc->type_chr->size + 1) {
-			warn(ctx->rt, tok->file, tok->line, WARN_MULTI_CHAR_CONSTANT);
+		else if (ptr > beg + ctx->cc->type_chr->size) {
+			raise(ctx->rt, raiseWChar, tok->file, tok->line, WARN_CHAR_CONSTANT_MULTI);
 		}
 
-		for (const char *p = beg; *p; ++p) {
+		for (const char *p = beg; p < ptr; ++p) {
 			val = val << 8 | *p;
 		}
 
@@ -645,7 +645,7 @@ static ccToken readName(lexContext ctx, astn tok, int chr) {
 		*ptr++ = (char) chr;
 		chr = readChar(ctx);
 	}
-	*ptr++ = 0;
+	*ptr = 0;
 
 	for (size_t i = 0; i < lengthOf(keywords); i += 1) {
 		if (strcmp(beg, keywords[i].name) == 0) {
@@ -752,7 +752,7 @@ static ccToken readToken(lexContext ctx, astn tok) {
 			if (doc != NULL) {
 				if (!ctx->cc->genDocumentation) {
 					doc = (char *) type_doc_builtin;
-					ptr = doc + strlen(doc) + 1;
+					ptr = doc + strlen(doc);
 				} else {
 					if (ptr == doc) {
 						ptr = beg + 1;
@@ -769,12 +769,11 @@ static ccToken readToken(lexContext ctx, astn tok) {
 					while (doc < ptr) {
 						int typ = chr_map[ptr[-1] & 0xff];
 						if (typ != SPACE && typ != SCTRL) {
-							ptr++;
 							break;
 						}
 						ptr--;
 					}
-					ptr[-1] = 0;
+					*ptr = 0;
 				}
 
 				memset(tok, 0, sizeof(*tok));
@@ -1107,9 +1106,9 @@ const char *ccUniqueStr(ccContext ctx, const char *str, size_t size, unsigned ha
 	}
 
 	if (size == (size_t) -1) {
-		size = strlen(str) + 1;
+		size = strlen(str);
 	}
-	else if (str[size - 1] != 0) {
+	if (str[size] != 0) {
 		fatal(ERR_INTERNAL_ERROR);
 		return NULL;
 	}
@@ -1124,7 +1123,16 @@ const char *ccUniqueStr(ccContext ctx, const char *str, size_t size, unsigned ha
 	list prev = NULL;
 	list next = ctx->stringTable[hash];
 	while (next != NULL) {
-		int cmp = strncmp(next->data, str, size);
+		// compare including the terminator, stop at the first zero: a string with embedded zeros
+		// never matches (it gets a new copy), but a string equal to its prefix up to the first zero can reuse it
+		int cmp = 0;
+		for (size_t i = 0; i <= size; i += 1) {
+			cmp = (unsigned char) next->data[i] - (unsigned char) str[i];
+			if (cmp != 0 || (i < size && str[i] == 0)) {
+				cmp |= i < size;
+				break;
+			}
+		}
 		if (cmp == 0) {
 			return next->data;
 		}
@@ -1136,13 +1144,13 @@ const char *ccUniqueStr(ccContext ctx, const char *str, size_t size, unsigned ha
 	}
 
 	rtContext rt = ctx->rt;
-	if (rt->_beg >= rt->_end - (sizeof(struct list) + size)) {
+	if (rt->_beg >= rt->_end - (sizeof(struct list) + size + 1)) {
 		fatal(ERR_MEMORY_OVERRUN);
 		return NULL;
 	}
 	if (str != (char *)rt->_beg) {
 		// copy data from constants?
-		memcpy(rt->_beg, str, size + 1);
+		memmove(rt->_beg, str, size + 1);
 		str = (char*)rt->_beg;
 	}
 
@@ -1150,8 +1158,7 @@ const char *ccUniqueStr(ccContext ctx, const char *str, size_t size, unsigned ha
 	rt->_end -= sizeof(struct list);
 	list node = (list)rt->_end;
 
-	rt->_beg += size;
-
+	rt->_beg += size + 1;
 	if (!prev) {
 		ctx->stringTable[hash] = node;
 	}

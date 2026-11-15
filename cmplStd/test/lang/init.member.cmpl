@@ -16,11 +16,11 @@ struct RecordMemberTest {
 	Inner memberRec;
 
 	// if initializer is omitted, initialize with `default field initializer`.
-	// FIXME: Inner memberRecInit = {member: 4};
+	Inner memberRecInit = {member: 4};
 
 	// if initializer is omitted, initialize with `default field initializer`.
 	// in this case a static variable should be created, then assigned to the member (same as for methods)
-	// FIXME: Inner memberRecRefInit! = {member: 6};
+	Inner memberRecRefInit! = {member: 6};
 
 	// global variable initialized with `default type initializer`
 	static int global;
@@ -64,7 +64,7 @@ recordInitCustom.global = 76;
 recordInitCustom.globalInit = 79;
 // constant variables can not be assigned
 //RecordMemberTest.globalConstant = 81;	// ok: error
-recordInitCustom.globalConstant = 81;	// todo: error
+//recordInitCustom.globalConstant = 81;	// ok: error
 // */
 
 /// initializing with default member initializers: those declared in the struct,
@@ -72,6 +72,12 @@ recordInitCustom.globalConstant = 81;	// todo: error
 RecordMemberTest recordInitDefault = {};
 assert(recordInitDefault.memberInit == 2);
 assert(recordInitDefault.memberRec.memberInit == 2);
+assert(recordInitDefault.memberRecInit.member == 4);
+assert(recordInitDefault.memberRecInit.memberInit == 2);
+assert(recordInitDefault.memberRecRefInit.member == 6);
+assert(recordInitDefault.memberRecRefInit.memberInit == 2);
+assert(recordInitCustom.memberRecInit.member == 4);
+assert(recordInitCustom.memberRecRefInit.member == 6);
 
 /// initializing with zero initializer: make all the values 0
 RecordMemberTest recordInitZero = {...0};
@@ -95,3 +101,77 @@ struct RecordSingleMemberOuter {
 }
 RecordSingleMemberOuter recordSingleNested = {value: 1};
 assert(recordSingleNested.inner.member == 3);
+
+/// default initializers of fixed size array members
+int32 recordMemberArraySeed() {
+	return 3;
+}
+struct RecordMemberArrayTest {
+	int32 before = 1;
+	int32 values[3] = {1, 2, 6};
+	int32 zeros[2] = {};
+	int32 filled[2] = {...{7}};
+	char name[8] = "abc";
+	int32 matrix[2][2] = {{1, 2}, {3, 4}};
+	// the generator and its static variable are initialized before the value of the member
+	int32 generated[4] = {
+		...(int i) {
+			static int32 scale = recordMemberArraySeed();
+			return i * scale;
+		}
+	};
+	int32 after = 9;
+}
+
+RecordMemberArrayTest recordArrayDefault = {};
+assert(recordArrayDefault.before == 1);
+assert(recordArrayDefault.values[0] == 1);
+assert(recordArrayDefault.values[2] == 6);
+assert(recordArrayDefault.zeros[1] == 0);
+assert(recordArrayDefault.filled[1] == 7);
+assert(recordArrayDefault.name[2] == 'c');
+assert(recordArrayDefault.name[3] == 0);
+assert(recordArrayDefault.matrix[1][0] == 3);
+assert(recordArrayDefault.generated[3] == 9);
+assert(recordArrayDefault.after == 9);
+
+// overriding a member with default initializer
+RecordMemberArrayTest recordArrayCustom = {
+	values: {4, 5, 6},
+	after: 3,
+};
+assert(recordArrayCustom.values[0] == 4);
+assert(recordArrayCustom.filled[0] == 7);
+assert(recordArrayCustom.generated[2] == 6);
+assert(recordArrayCustom.after == 3);
+
+// each instance has its own copy of the default value
+int32 recordMemberArrayLocal() {
+	RecordMemberArrayTest first = {};
+	first.values[0] = 40;
+	RecordMemberArrayTest second = {};
+	return first.values[0] + second.values[0] + second.generated[1];
+}
+assert(recordMemberArrayLocal() == 40 + 1 + 3);
+assert(recordArrayDefault.values[0] == 1);
+
+// nested record with array members
+struct RecordMemberArrayOuter {
+	RecordMemberArrayTest inner;
+	int32 tail[2] = {8, 9};
+}
+RecordMemberArrayOuter recordArrayOuter = {};
+assert(recordArrayOuter.inner.values[2] == 6);
+assert(recordArrayOuter.inner.generated[2] == 6);
+assert(recordArrayOuter.tail[1] == 9);
+
+// default initializers of fixed size array members of objects run after the allocation
+struct ObjectMemberArrayTest: object {
+	char name[8] = "abc";
+	int32 values[3] = {1, 2, 6};
+	RecordMemberArrayTest inner;
+}
+static ObjectMemberArrayTest objectArrayDefault = {};
+assert(objectArrayDefault.name[2] == 'c');
+assert(objectArrayDefault.values[2] == 6);
+assert(objectArrayDefault.inner.values[1] == 2);

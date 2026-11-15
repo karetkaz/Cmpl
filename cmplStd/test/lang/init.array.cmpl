@@ -229,3 +229,46 @@ integer matGlobalCopy[2][3] = {...matGlobalFill};
 assertEq(0, matGlobalDefault[1][2]);
 assertEq(3, matGlobalFill[1][2]);
 assertEq(2, matGlobalCopy[1][1]);
+
+// declarations inside the initializer are generated and initialized before the variable,
+// the same way as the functions and static variables declared inside a function
+int32 initArrayGenSeed() {
+	return 3;
+}
+
+// global variable, the static variable of the generator is initialized at run-time
+int32 initArrayGenGlobal[8] = {
+	...(int i) {
+		static int32 scale = initArrayGenSeed();
+		return i * scale;
+	}
+};
+assert(initArrayGenGlobal[7] == 21);
+
+int32 initArrayGenLocal(int32 index) {
+	int32 local[4] = {
+		...(int i) {
+			static int32 scale = initArrayGenSeed();
+			return i * scale + 1;
+		}
+	};
+	static int32 shared[4] = {
+		...(int i) {
+			static int32 scale = initArrayGenSeed();
+			return i * scale + 2;
+		}
+	};
+	if (index > 0) {
+		// declared in a nested block
+		int32 nested[4] = {
+			...(int i) {
+				static int32 scale = initArrayGenSeed();
+				return i * scale + 3;
+			}
+		};
+		return local[index] + shared[index] + nested[index];
+	}
+	return local[index] + shared[index];
+}
+assert(initArrayGenLocal(0) == 1 + 2);
+assert(initArrayGenLocal(2) == 7 + 8 + 9);

@@ -1,0 +1,50 @@
+/** ### Static expression statement
+An invocation statement marked with `static` is executed by the compiler, instead of at run-time: `static assert(size > 0);`
+
+The same rules apply as for the invocation of [pure functions](#pure-functions) in constant expressions,
+except that the statement may report messages with the builtin `raise` function,
+or with one of its aliases: `assert`, `abort`, `error`, `warn`, `info`, `debug`.
+- `abort` and `error` messages are reported as compilation errors, and the compilation fails.
+- `warn`, `info` and `debug` messages are reported as the warnings of the compiler, depending on the log level.
+- the stacktrace is not reported.
+- if the statement can not be executed at compile-time, a compilation error is reported.
+- inside the unreachable block of a `static if`, the statement is not executed.
+- the statements are executed after all the declarations are processed, in the order of their declaration,
+  so the size of the enclosing record is known, and the static constants can be used.
+- no code is generated for the statement, it is not executed again at run-time.
+
+It can be used to validate the constants of a record, or the arguments of a pure function.
+*/
+
+/// **Example**
+inline "*example:tail";
+
+struct StmtStaticFixed {
+	int32 bits = 0;
+
+	enum: int32 {
+		precision: 16,
+		one: 1 << precision,
+	}
+
+	// validated by the compiler
+	static assert(precision > 0 && precision <= 30, "precision must be between 1 and 30");
+	static assert(sizeof(StmtStaticFixed) == 4, "must have the size of an int32");
+}
+
+int32 stmtStaticShift!(int32 value, int32 bits) {
+	// when invoked at compile-time, reported as a compilation error
+	assert(bits >= 0 && bits < 32, "invalid shift", bits);
+	return value << bits;
+}
+
+// executed by the compiler
+static stmtStaticShift(1, 20);
+static assert(stmtStaticShift(1, 4) == 16);
+// static stmtStaticShift(1, 40);                   // compilation error: invalid shift: int32(40)
+// static assert(StmtStaticFixed.precision > 16);   // compilation error: assertion failed!
+// static warn("deprecated, use something else");   // compilation warning
+
+int stmtStaticValue = 3;
+// static assert(stmtStaticValue == 3);             // compilation error: variables are not constants
+assert(stmtStaticValue == 3);

@@ -6,6 +6,11 @@ associated with a value, which may be changed at runtime.
 Variables marked with the `static` attribute point to the same, shared global memory.
 Initialization of all static variables is executed once, when `main` is executed.
 
+If the initializer of a static variable or array can be evaluated at compile-time
+(it uses only constants, static constants initialized at compile-time, and [pure functions](#pure-functions)),
+the compiler initializes it, and no code is executed for it at run-time.
+Immutable (`!`) static variables initialized by the compiler are placed in the read-only memory.
+
 ### References
 Variables marked with one of the following suffixes become references to variables:
 - `?`: optional reference: the reference can be `null` or point to a valid value.
@@ -13,6 +18,15 @@ Variables marked with one of the following suffixes become references to variabl
 - `!`: const reference: the value is read-only through the reference.
 
 A `static` immutable reference (`!`) is a common idiom for constants.
+
+Immutable variables can not be changed, it is a compile-time error to:
+- assign the variable, one of its members or elements: `constant.member = 1;`, `constants[0] = 1;`
+- pass it, one of its members or elements to a mutable reference parameter: `update(&constant.member);`
+- reference it, one of its members or elements as mutable: `int ref& = constants[0];`, `int slice[] = constants;`
+
+Slices and pointers are references: an immutable member of these types
+can be replaced if the record is mutable, but its elements can not be changed through it.
+The mutability of an object variable does not cover the members of the object.
 
 ### Initialization
 A variable can be initialized either by calling an initializer function, or with a literal
@@ -60,6 +74,11 @@ assertEq(2, declVarSecond.instanceNr);
 // a static immutable reference (`!`) is a common idiom for constants
 static float64 declVarConstant! = 3.1415;
 assert(declVarConstant == 3.1415);
+
+// a static lookup table with constant values is initialized by the compiler
+static int32 declVarSquares![4] = { 0, 1, 2 * 2, 3 * 3 };
+static int32 declVarSquareSum! = declVarSquares[2] + declVarSquares[3];
+assertEq(13, declVarSquareSum);
 
 // builtin types like `int` have a default type initializer (`0`)
 int declVarDefaultInt;

@@ -41,12 +41,12 @@ expression
     | unary expression                                                                                 # UnaryExpression
     | expression (binary | logical) expression                                                        # BinaryExpression
     | expression '?' expression ':' expression                                                   # ConditionalExpression
-//  | ('struct' | 'inline') '(' argumentList? ')'                                                     # TypeOfExpression
+//  | ('struct' | 'inline' | 'static') '(' argumentList? ')'                                          # TypeOfExpression
     ;
 
 typename: 'struct' '(' expression ')' | expression;
 variable: typename Identifier ('&' | '?' | '!' | '&?')? ('[' ('*' | expression)? ']')*;
-function: typename Identifier '(' parameterList? ')';
+function: typename Identifier '!'? '(' parameterList? ')';
 property: ((Literal | Identifier) ':')? initializer;
 initializer: typename? '{' spread? propertyList? '}' | expression;
 spread: '...' ('?' | '{' propertyList? '}' | generator | expression)? ','?;

@@ -639,8 +639,8 @@ Uint32.zeroExtend(value: uint32, offs: int32, size: int32): uint32 # Extracts an
 Int32 # 32-bit signed integer
 Int32.value
 Int32.bits
-Int32.max
 Int32.min
+Int32.max
 Int32.i32(x: Int32): int32
 Int32.i64(x: Int32): int64
 Int32.neg(x: Int32): Int32 # Computes the arithmetic negation of a 32-bit signed integer
@@ -717,8 +717,8 @@ Uint64.zeroExtend(value: uint64, offs: int32, size: int32): uint64 # Extracts an
 Int64 # 64-bit signed integer
 Int64.value
 Int64.bits
-Int64.max
 Int64.min
+Int64.max
 Int64.i64(x: Int64): int64
 Int64.neg(x: Int64): Int64 # Computes the arithmetic negation of a 64-bit signed integer
 Int64.add(x: Int64, y: Int64): Int64 # Add two values
@@ -1809,7 +1809,6 @@ Style.accent
 Style.align # Alignment of text in views
 Style.padding # Padding around text in views
 Style.font # The font to be used to draw text
-Style.defaultFormat # the default number format used for widgets
 Style.format # Formatting to be used printing numbers, dates, etc
 Style.backgroundColor # Background color of views
 Style.hoveredColor # Background color of hovered views

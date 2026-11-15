@@ -1,0 +1,50 @@
+#!/usr/bin/env -S ${CMPL_HOME}/extras/CmplDiffTest.sh
+
+inline "../decl.function.pure.cmpl";
+
+static int32 declFunCounter = 0;
+static int32 declFunLate! = declFunFactorial(declFunCounter);
+int32 declFunNext(int32 n) {
+	declFunCounter += 1;
+	return n + declFunCounter;
+}
+
+int32 declFunReadsStatic!(int32 n) {
+	return n + declFunCounter;             // error: uses a mutable static variable
+}
+
+int32 declFunWritesStatic!(int32 n) {
+	declFunCounter = n;                    // error: uses a mutable static variable
+	return n;
+}
+
+int32 declFunInvokesImpure!(int32 n) {
+	return declFunNext(n);                 // error: invokes a function which is not pure
+}
+
+int32 declFunUsesNotConstant!(int32 n) {
+	return n + declFunLate;                // error: the static variable is not initialized at compile-time
+}
+
+int32 declFunHasStatic!(int32 n) {
+	static int32 calls = 0;                // error: uses a mutable static variable
+	calls += 1;
+	return n * calls;
+}
+
+static int32 declFunImpureTable![4] = {
+	...!(int32 i) {
+		return declFunNext(i);             // error: a pure generator invokes a function which is not pure
+	}
+};
+
+/* - expected output:
+decl.function.pure.cmpl:13: error: function `declFunReadsStatic(n: int32): int32` is not pure, it uses: `declFunCounter`
+decl.function.pure.cmpl:17: error: function `declFunWritesStatic(n: int32): int32` is not pure, it uses: `declFunCounter`
+decl.function.pure.cmpl:22: error: function `declFunInvokesImpure(n: int32): int32` is not pure, it uses: `declFunNext(n: int32): int32`
+decl.function.pure.cmpl:26: error: function `declFunUsesNotConstant(n: int32): int32` is not pure, it uses: `declFunLate`
+decl.function.pure.cmpl:31: error: function `declFunHasStatic(n: int32): int32` is not pure, it uses: `declFunHasStatic.calls`
+decl.function.pure.cmpl:31: error: function `declFunHasStatic(n: int32): int32` is not pure, it uses: `declFunHasStatic.calls`
+decl.function.pure.cmpl:32: error: function `declFunHasStatic(n: int32): int32` is not pure, it uses: `declFunHasStatic.calls`
+decl.function.pure.cmpl:37: error: function `declFunImpureTable.._(i: int32): int32` is not pure, it uses: `declFunNext(n: int32): int32`
+*/

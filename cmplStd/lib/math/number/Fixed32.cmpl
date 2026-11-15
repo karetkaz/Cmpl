@@ -11,7 +11,7 @@ struct Fixed32: 4 { // todo: packing should be automatically set to 4
 		nan: 0x80000000,
 	}
 
-	static if (precision > 30) { OneMustBeNonOverflowingPositiveNumber }
+	static assert(precision >= 0 && precision <= 30, "precision must be between 1 and 30");
 
 	/// return the fixed point value of the given raw bits
 	static Fixed32 bits(int32 bits) { return { bits: bits }; }

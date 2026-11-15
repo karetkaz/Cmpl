@@ -146,12 +146,12 @@ unsigned rehash(const char *data, size_t size) {
 
 	if (size == (size_t) -1) {
 		// recompute the length
-		size = strlen(data) + 1;
+		size = strlen(data);
 	}
 
 	unsigned hs = 0xffffffff;
-	while (size-- > 0) {
-		hs = (hs >> 8) ^ crc_tab[(uint8_t) (hs ^ (*data++))];
+	for (size_t i = 0; i < size; i++) {
+		hs = (hs >> 8) ^ crc_tab[(uint8_t) (hs ^ data[i])];
 	}
 
 	return hs ^ 0xffffffff;

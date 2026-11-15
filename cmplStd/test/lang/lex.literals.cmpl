@@ -1,0 +1,63 @@
+// lexer regression tests: string table and literals
+
+// a string must not match a longer one in the same hash bucket that it is a prefix of
+// rehash("lexPrefixaaj") % 512 == rehash("lexPrefix") % 512, the longer one is interned first
+char lexPrefixLong[*] = "lexPrefixaaj";
+char lexPrefixShort[*] = "lexPrefix";
+assert(lexPrefixLong != lexPrefixShort);
+assert(lexPrefixShort[9] == 0);
+assert(lexPrefixLong[9] == 'a');
+
+// identical string literals are interned only once
+char lexUnique1[*] = "lexUnique";
+char lexUnique2[*] = "lexUnique";
+assert(lexUnique1 == lexUnique2);
+
+// embedded zero does not terminate the string literal
+char lexNul1[*] = "ab\x00cd";
+char lexNul2[*] = "ab\x00xy";
+char lexNul3[*] = "ab";
+char lexNul4[*] = "ab\x00";
+assert(lexNul1 != lexNul2);
+assert(lexNul3[2] == 0);
+assert(lexNul4[2] == 0);
+assert(lexNul4[3] == 0);
+assert(lexNul1[2] == 0);
+assert(lexNul1[3] == 'c');
+assert(lexNul1[4] == 'd');
+assert(lexNul2[3] == 'x');
+assert(lexNul2[4] == 'y');
+
+// strings sharing the same hash bucket and differing only after the embedded zero
+// rehash("lexNul\x00a") % 512 == rehash("lexNul\x00ld") % 512
+char lexNulBucket1[*] = "lexNul\x00a";
+char lexNulBucket2[*] = "lexNul\x00ld";
+assert(lexNulBucket1 != lexNulBucket2);
+assert(lexNulBucket1[7] == 'a');
+assert(lexNulBucket2[7] == 'l');
+
+// string with embedded zero sharing the same hash bucket with its prefix interned before
+// rehash("lexTail") % 512 == rehash("lexTail\x00lj") % 512
+char lexTail1[*] = "lexTail";
+char lexTail2[*] = "lexTail\x00lj";
+assert(lexTail2[8] == 'l');
+assert(lexTail2[9] == 'j');
+
+// embedded zero in character constants
+char lexChrNul = '\x00';
+int32 lexChrMulti = 'ab';
+int32 lexChrMultiNul = 'a\x00b';
+assert(lexChrNul == 0);
+assert(lexChrMulti == 0x6162);
+assert(lexChrMultiNul == 0x610062);
+
+// doc comments containing only white spaces
+///   
+int32 lexDocEmptyLine = 1;
+/**   */
+int32 lexDocEmptyBlock = 2;
+/// documented
+int32 lexDocLine = 3;
+assert(lexDocEmptyLine == 1);
+assert(lexDocEmptyBlock == 2);
+assert(lexDocLine == 3);

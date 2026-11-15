@@ -32,14 +32,11 @@ struct Style {
 	/// The font to be used to draw text
 	Image font = Window.font;
 
-	/// the default number format used for widgets
-	static NumberFormat defaultFormat! = {
+	/// Formatting to be used printing numbers, dates, etc
+	NumberFormat format = {
 		trailingZeros: true,
 		precision: 2,
 	};
-
-	/// Formatting to be used printing numbers, dates, etc
-	NumberFormat format = defaultFormat;
 
 	/// Background color of views
 	uint32 backgroundColor = uint32(theme);

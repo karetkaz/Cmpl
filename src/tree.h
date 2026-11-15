@@ -99,16 +99,6 @@ int64_t intValue(astn ast);
 float64_t fltValue(astn ast);
 
 /**
- * Try to evaluate a constant expression.
- *
- * @param res Place the result here.
- * @param ast Abstract syntax tree to be evaluated.
- * @return Type of result: [TYPE_err, CAST_i64, CAST_f64, ...]
- * TODO: to be deleted; use vm to evaluate constants.
- */
-ccKind eval(ccContext ctx, astn res, astn ast);
-
-/**
  * Get the symbol(variable) linked to expression.
  * @param ast Abstract syntax tree to be checked.
  * @param follow Follow symbol links.
@@ -134,6 +124,16 @@ int isTypeExpr(astn ast);
  * @return true or false.
  */
 int isMutableVar(astn ast);
+
+/**
+ * Check if a qualified variable expression is an immutable variable, member or element,
+ * which must not be referenced as mutable: `int ref& = constant;`, `int slice[] = constants;`.
+ *
+ * @param ast Abstract syntax tree to be checked.
+ * @param elements the elements of the array are referenced (by a slice or a pointer).
+ * @return true or false.
+ */
+int isConstRef(astn ast, int elements);
 
 /**
  * Check if a qualified variable expression is optional.

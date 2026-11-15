@@ -102,8 +102,8 @@ astn tagNode(ccContext ctx, const char *name) {
 	ast->line = ctx->line;
 	ast->type = NULL;
 	ast->id.link = NULL;
-	ast->id.hash = rehash(name, len + 1);
-	ast->id.name = ccUniqueStr(ctx, name, len + 1, ast->id.hash);
+	ast->id.hash = rehash(name, len);
+	ast->id.name = ccUniqueStr(ctx, name, len, ast->id.hash);
 	return ast;
 }
 
@@ -467,6 +467,21 @@ static int isEnumTableAst(astn variable) {
 	return variable != NULL && variable->kind == TOKEN_var && isEnumTable(variable->id.link);
 }
 
+static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer, astn list);
+
+/// Expand the initializer of a member into its own block appended to the list:
+/// the expansion may prepend statements, which must not run before the allocation of an object.
+static void expandInitializerMember(ccContext ctx, astn member, astn initializer, astn list) {
+	astn block = newAstn(ctx, STMT_beg);
+	block->type = ctx->type_vid;
+	block->file = member->file;
+	block->line = member->line;
+	expandInitializerObj(ctx, member, initializer, block);
+	if (block->lst.head != NULL) {
+		addTail(list, expand2Statement(ctx, block, 0));
+	}
+}
+
 static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer, astn list) {
 	dieif(initializer->kind != STMT_beg, ERR_INTERNAL_ERROR);
 	if (initializer->type != NULL) {
@@ -692,7 +707,7 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 			// hidden index variable of the lowered loop
 			symn idx = newSymn(ctx, KIND_var | ATTR_mut | CAST_i32);
 			astn idxDecl = lnkNode(ctx, idx);
-			idx->name = ".index";
+			idx->name = tag_name_temp;
 			idx->type = prm->type != NULL ? prm->type : ctx->type_int;
 			idx->size = idx->type->size;
 			idx->init = intNode(ctx, seeds);
@@ -751,7 +766,7 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 		// hidden index variable of the lowered loop
 		symn idx = newSymn(ctx, KIND_var | ATTR_mut | CAST_i32);
 		astn idxDecl = lnkNode(ctx, idx);
-		idx->name = ".index";
+		idx->name = tag_name_temp;
 		idx->type = ctx->type_int;
 		idx->size = ctx->type_int->size;
 		idx->init = intNode(ctx, 0);
@@ -784,7 +799,7 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 			}
 			symn tmp = newSymn(ctx, KIND_var | ATTR_mut | refCast(elem));
 			astn tmpDecl = lnkNode(ctx, tmp);
-			tmp->name = ".element";
+			tmp->name = tag_name_temp;
 			tmp->type = elem;
 			tmp->size = refSize(elem);
 			tmp->unit = ctx->unit;
@@ -919,7 +934,7 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 			// then assign it to the slice or pointer
 			size_t initSize = length * refSize(type->type);
 			symn arr = newSymn(ctx, ATTR_stat | KIND_typ | CAST_arr);
-			symn var = newSymn(ctx, KIND_var | CAST_val);
+			symn var = newSymn(ctx, KIND_var | CAST_val | (ref->kind & ATTR_mut));
 
 			addLength(ctx, arr, intNode(ctx, length));
 			var->file = arr->file = variable->file;
@@ -1121,7 +1136,7 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 					sub->stmt.init = spread;
 					sub->type = field->type;
 					if (typeCheck(ctx, NULL, fld, 1) != NULL) {
-						expandInitializerObj(ctx, fld, sub, list);
+						expandInitializerMember(ctx, fld, sub, list);
 					}
 					continue;
 				}
@@ -1160,7 +1175,7 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 				astn sub = newAstn(ctx, STMT_beg);
 				sub->type = field->type;
 				if (typeCheck(ctx, NULL, fld, 1) != NULL) {
-					expandInitializerObj(ctx, fld, sub, list);
+					expandInitializerMember(ctx, fld, sub, list);
 				}
 				continue;
 			}
@@ -1182,6 +1197,18 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 		}
 
 		astn fld = opNode(ctx, NULL, OPER_dot, variable, lnkNode(ctx, field));
+		if (defInit != NULL && defInit == field->init && isFixedSizeArray(field->type) && linkOf(defInit, 0) != NULL) {
+			// default initializer of a fixed size array member: copy the elements: `variable.member := {...value};`
+			astn sub = newAstn(ctx, STMT_beg);
+			sub->stmt.init = lnkNode(ctx, linkOf(defInit, 0));
+			sub->stmt.init->file = fld->file = variable->file;
+			sub->stmt.init->line = fld->line = variable->line;
+			sub->type = field->type;
+			if (typeCheck(ctx, NULL, fld, 1) != NULL) {
+				expandInitializerMember(ctx, fld, sub, list);
+			}
+			continue;
+		}
 		astn init = opNode(ctx, NULL, INIT_set, fld, defInit);
 		init->file = fld->file = variable->file;
 		init->line = fld->line = variable->line;
@@ -1562,14 +1589,16 @@ static astn initializer(ccContext ctx, symn variable) {
 			// fill base: {...{element-init}, overrides}
 			spread = initializer(ctx, NULL);
 		}
-		else if (peekToken(ctx, OPER_fnc)) {
+		else if (peekToken(ctx, OPER_fnc) || peekToken(ctx, OPER_not)) {
 			// generator base: {...(int i) { ... return element; }, overrides}
+			// pure generator, evaluated at compile time: {...!(int i) { ... return element; }, overrides}
+			astn pure = nextToken(ctx, OPER_not, 0);
 			astn par = nextToken(ctx, OPER_fnc, 0);
-			astn typ = nextToken(ctx, TOKEN_var, 0);
+			astn typ = par != NULL ? nextToken(ctx, TOKEN_var, 0) : NULL;
 			astn nam = typ != NULL ? nextToken(ctx, TOKEN_var, 0) : NULL;
 			astn rpar = nam != NULL ? nextToken(ctx, RIGHT_par, 0) : NULL;
 			if (rpar == NULL || !peekToken(ctx, STMT_beg)) {
-				// not a generator: parse as a copy expression: {...(expr), overrides}
+				// not a generator: parse as a copy expression: {...(expr), overrides}, {...!(expr), overrides}
 				if (rpar != NULL) {
 					backToken(ctx, rpar);
 				}
@@ -1579,7 +1608,12 @@ static astn initializer(ccContext ctx, symn variable) {
 				if (typ != NULL) {
 					backToken(ctx, typ);
 				}
-				backToken(ctx, par);
+				if (par != NULL) {
+					backToken(ctx, par);
+				}
+				if (pure != NULL) {
+					backToken(ctx, pure);
+				}
 				spread = expression(ctx, 1);
 			}
 			else {
@@ -1608,7 +1642,7 @@ static astn initializer(ccContext ctx, symn variable) {
 				}
 
 				enter(ctx, par, NULL);
-				symn res = install(ctx, ".result", KIND_var | ATTR_mut | refCast(elem), 0, elem, elem->init);
+				symn res = install(ctx, tag_name_result, KIND_var | ATTR_mut | refCast(elem), 0, elem, elem->init);
 				symn idx = install(ctx, nam->id.name, KIND_var | ATTR_mut | refCast(ptype), 0, ptype, NULL);
 				res->unit = idx->unit = ctx->unit;
 				res->file = idx->file = nam->file;
@@ -1616,7 +1650,7 @@ static astn initializer(ccContext ctx, symn variable) {
 				symn params = leave(ctx, KIND_fun, vm_stk_align, 0, NULL, NULL);
 
 				// install into current scope like a nested static function declaration
-				symn def = install(ctx, ".generator", KIND_fun, 0, ctx->type_fun, NULL);
+				symn def = install(ctx, tag_name_temp, KIND_fun, 0, ctx->type_fun, NULL);
 				def->params = params;
 				def->fields = params;	// enable parameter lookup
 				def->unit = ctx->unit;
@@ -1632,9 +1666,13 @@ static astn initializer(ccContext ctx, symn variable) {
 				}
 				leave(ctx, KIND_def, -1, 0, NULL, NULL);
 
-				// mark static immutable, disable parameter lookup (same as normal functions)
+				// mark as static and disable parameter lookup (same as normal functions)
 				def->kind |= ATTR_stat;
 				def->kind &= ~ATTR_mut;
+				if (pure == NULL) {
+					// only pure generators can be evaluated at compile time
+					def->kind |= ATTR_mut;
+				}
 				def->fields = NULL;
 
 				spread = newAstn(ctx, STMT_ret);
@@ -1764,7 +1802,7 @@ static astn parameters(ccContext ctx, symn returns, astn function) {
 	astn tok = NULL;
 
 	if (returns != NULL) {
-		symn res = install(ctx, ".result", KIND_var | ATTR_mut | refCast(returns), 0, returns, returns->init);
+		symn res = install(ctx, tag_name_result, KIND_var | ATTR_mut | refCast(returns), 0, returns, returns->init);
 		if (res == NULL) {
 			return NULL;
 		}
@@ -1848,6 +1886,8 @@ static astn parameters(ccContext ctx, symn returns, astn function) {
  * @return Parsed syntax tree.
  */
 static astn declaration(ccContext ctx, ccKind attr, astn *args, const char* doc) {
+	// variables declared by statements are mutable by default, parameters are not
+	int isStatement = (attr & ATTR_mut) != 0;
 	// read typename
 	astn tok = expression(ctx, 0);
 	if (tok == NULL) {
@@ -1868,7 +1908,7 @@ static astn declaration(ccContext ctx, ccKind attr, astn *args, const char* doc)
 
 	astn tag = nextToken(ctx, TOKEN_var, 1);
 	if (tag == NULL) {
-		tag = tagNode(ctx, ".variable");
+		tag = tagNode(ctx, tag_name_temp);
 		tag->file = tok->file;
 		tag->line = tok->line;
 	}
@@ -1883,6 +1923,7 @@ static astn declaration(ccContext ctx, ccKind attr, astn *args, const char* doc)
 	}
 
 	// parse function parameters
+	int pure = 0;
 	symn params = NULL;
 	if (skipToken(ctx, OPER_fnc, 0)) {			// int a(...)
 		enter(ctx, tag, NULL);
@@ -1896,10 +1937,13 @@ static astn declaration(ccContext ctx, ccKind attr, astn *args, const char* doc)
 			*args = argRoot;
 		}
 
-		if (mutable || indirect) {
+		if (mutable) {
 			// methods can only be optional, and only for implicit casts: int int?(byte x) { ... }
 			todo(ctx->rt, tag->file, tag->line, "invalid mixing of reference types declaring function: %t", tag);
 		}
+
+		// pure function: int a!(...), can be evaluated at compile time
+		pure = indirect;
 
 		// parse function body
 		if (peekToken(ctx, STMT_beg)) {
@@ -1932,9 +1976,13 @@ static astn declaration(ccContext ctx, ccKind attr, astn *args, const char* doc)
 			backToken(ctx, newAstn(ctx, STMT_end));
 			leave(ctx, KIND_def, -1, 0, NULL, NULL);
 
-			// mark as static immutable and disable parameter lookup
+			// mark as static and disable parameter lookup
 			def->kind |= ATTR_stat;
 			def->kind &= ~ATTR_mut;
+			if (!pure) {
+				// only immutable (pure) functions can be evaluated at compile time
+				def->kind |= ATTR_mut;
+			}
 			def->fields = NULL;
 			return tag;
 		}
@@ -2053,12 +2101,26 @@ static astn declaration(ccContext ctx, ccKind attr, astn *args, const char* doc)
 	}
 
 	symn def = declare(ctx, (attr & MASK_attr) | KIND_var | cast, tag, type, params, doc);
+	if (def != NULL && args != NULL && !pure) {
+		// prototype of a native function that is not pure, see: ccAddCall
+		def->kind |= ATTR_mut;
+	}
 	if (def != NULL && params == NULL && enumSignature(type) != NULL) {
 		// values of a function enumeration are invokable: `Easing ease = Easing.quad; ease(t);`
 		def->params = enumSignature(type);
 	}
 	if (skipToken(ctx, ASGN_set, 0)) {
+		// everything declared inside the initializer is owned by the variable (generators, their static variables),
+		// so they are generated and initialized before the variable, the same way as the static members of a function
+		enter(ctx, tag, def);
 		astn init = initializer(ctx, def);
+		symn inner = leave(ctx, KIND_def, 0, 0, NULL, NULL);
+		if (def != NULL && !isStatic(def) && ctx->owner != NULL && isFunction(ctx->owner)) {
+			// local variable, even if declared in a nested block: owned by the function
+			for (symn sym = inner; sym != NULL; sym = sym->next) {
+				sym->owner = ctx->owner;
+			}
+		}
 		if (init == NULL || init == ctx->init_und) {
 			// undefined initializer: {...?}
 			def->init = init;
@@ -2103,9 +2165,45 @@ static astn declaration(ccContext ctx, ccKind attr, astn *args, const char* doc)
 		}
 
 		if (init->kind == STMT_beg) {
-			init = expandInitializer(ctx, def, init);
-			if (init != NULL) {
-				init->type = type;
+			if (def->owner != NULL && def->owner == ctx->owner && isTypename(def->owner) && !isStatic(def) && (!isArrayType(type) || isFixedSizeArray(type))) {
+				// default initializer of a record member: `Inner member = {...};`
+				// the literal can not be expanded on the member, there is no instance to initialize,
+				// so create a static variable with the value, then use it to initialize the member (same as for methods).
+				// fixed size arrays are values: `int member[3] = {1, 2, 3};`
+				int isArray = isFixedSizeArray(type);
+				ccKind kind = (def->kind & MASK_attr) | ATTR_stat | KIND_var | (isArray ? CAST_val : refCast(type));
+				symn value = install(ctx, tag_name_temp, kind, isArray ? type->size : 0, type, NULL);
+				astn valueTag = lnkNode(ctx, value);
+				valueTag->file = tag->file;
+				valueTag->line = tag->line;
+				value->unit = ctx->unit;
+				value->file = tag->file;
+				value->line = tag->line;
+				value->tag = valueTag;
+				// the static variable is initialized using the declarations of the initializer
+				for (symn sym = inner; sym != NULL; sym = sym->next) {
+					sym->owner = value;
+				}
+				value->init = expandInitializer(ctx, value, init);
+				if (value->init != NULL) {
+					value->init->type = type;
+				}
+
+				init = lnkNode(ctx, value);
+				init->file = tag->file;
+				init->line = tag->line;
+			} else {
+				if (isStatement && copyable && !optional && castOf(def) == CAST_ptr && !isStatic(def)) {
+					// reference initialized with a literal: `Inner value! = {...};`
+					// there is no instance to reference, so the variable becomes the value itself,
+					// same as for static references: `static Inner value! = {...};`
+					def->kind = (def->kind & ~MASK_cast) | refCast(type);
+					def->size = type->size;
+				}
+				init = expandInitializer(ctx, def, init);
+				if (init != NULL) {
+					init->type = type;
+				}
 			}
 		}
 		else if (init->type != ctx->emit_opc) {
@@ -2188,8 +2286,8 @@ static astn declare_alias(ccContext ctx, ccKind attr, astn doc) {
 		size_t len = strlen(op);
 		tag->kind = TOKEN_var;
 		tag->id.link = NULL;
-		tag->id.hash = rehash(op, len + 1);
-		tag->id.name = ccUniqueStr(ctx, op, len + 1, tag->id.hash);
+		tag->id.hash = rehash(op, len);
+		tag->id.name = ccUniqueStr(ctx, op, len, tag->id.hash);
 		if (doc == NULL) {
 			doc = tag;
 		}
@@ -2523,9 +2621,11 @@ static astn declare_enum(ccContext ctx, const char* doc) {
 
 	astn tag = nextToken(ctx, TOKEN_var, 0);
 	symn base = ctx->type_int;
+	int untyped = tag == NULL;
 
 	if (skipToken(ctx, OPER_cln, 0)) {			// ':' base type
 		astn next = ctx->nextToken;
+		untyped = 0;
 		if (next != NULL && next->kind == TOKEN_var && next->next != NULL && next->next->kind == OPER_fnc) {
 			// function base type: `enum Easing: float64(float64 t) { ... }`
 			base = enumFunction(ctx, nextToken(ctx, TOKEN_var, 0));
@@ -2573,7 +2673,7 @@ static astn declare_enum(ccContext ctx, const char* doc) {
 	astn valuesInit = NULL;
 	if (length > 0 && (type != NULL || isRecord)) {
 		// static table of the values: `base .values[length]`
-		values = declareEnumTable(ctx, ast, enum_tag_values, base, length);
+		values = declareEnumTable(ctx, ast, tag_enum_values, base, length);
 		valuesInit = newAstn(ctx, STMT_beg);
 		valuesInit->file = ast->file;
 		valuesInit->line = ast->line;
@@ -2689,10 +2789,14 @@ static astn declare_enum(ccContext ctx, const char* doc) {
 			}
 		}
 		nextValue += 1;
+		if (untyped && id != prop && value->type != NULL) {
+			// anonymous enumeration without base type, the member has the type of its value: `enum { max: 0xffffffffU }`
+			member->type = id->type = value->type;
+		}
 		if (!canAssign(ctx, member, value, 0)) {
 			error(ctx->rt, id->file, id->line, ERR_INVALID_VALUE_ASSIGN, member, value);
 		}
-		member->init = castTo(ctx, value, type == NULL ? base : type);
+		member->init = castTo(ctx, value, type == NULL ? member->type : type);
 		if (values != NULL) {
 			addEnumValue(valuesInit, lnkNode(ctx, member), id);
 		}
@@ -2742,6 +2846,9 @@ static astn statement_if(ccContext ctx, ccKind attr) {
 				} else {
 					enterElse = 0;
 				}
+				// keep the value of the condition, the code generator will not evaluate it again
+				ast->stmt.init = intNode(ctx, bolValue(&value));
+				ast->stmt.init->type = ctx->type_bol;
 			} else {
 				error(ctx->rt, test->file, test->line, ERR_INVALID_CONST_EXPR, test);
 			}
@@ -2950,6 +3057,7 @@ static astn statement(ccContext ctx, astn docNode) {
 	int validStart = 1;
 	astn check = NULL;
 	astn ast = NULL;
+	int staticCall = 0;
 
 	//~ skip to the first valid statement start
 	while ((ast = peekToken(ctx, TOKEN_any)) != NULL) {
@@ -3103,7 +3211,7 @@ static astn statement(ccContext ctx, astn docNode) {
 				break;
 			}
 
-			dieif(strcmp(function->params->name, ".result") != 0, ERR_INTERNAL_ERROR);
+			dieif(strcmp(function->params->name, tag_name_result) != 0, ERR_INTERNAL_ERROR);
 
 			if (result->kind == STMT_beg) {
 				result = expandInitializer(ctx, function->params, result);
@@ -3211,6 +3319,10 @@ static astn statement(ccContext ctx, astn docNode) {
 						break;
 
 					case OPER_fnc:
+						staticCall = (attr & ATTR_stat) != 0;
+						attr &= ~ATTR_stat;
+						// fall through
+
 					case ASGN_set:
 						ast = expand2Statement(ctx, ast, 0);
 						type = ctx->type_vid;
@@ -3218,6 +3330,22 @@ static astn statement(ccContext ctx, astn docNode) {
 				}
 			}
 			skipToken(ctx, STMT_end, 1);
+			if (staticCall) {
+				// execute the statement at compile time: `static assert(size > 0);`
+				// it is executed by the code generator, when the types, constants and functions are known
+				ast->type = type;
+				if (!ctx->inStaticIfFalse) {
+					if (ctx->staticTail != NULL) {
+						ctx->staticTail->next = ast;
+					} else {
+						ctx->staticHead = ast;
+					}
+					ctx->staticTail = ast;
+				}
+				// nothing to execute at run time
+				check = NULL;
+				ast = NULL;
+			}
 			if (ast != NULL) {
 				ast->type = type;
 			}
@@ -3347,7 +3475,7 @@ symn ccAddCall(ccContext ctx, vmError call(nfcContext), const char *proto) {
 	init->opc.code = opc_nfc;
 	init->opc.args = nfcPos;
 
-	sym->kind = ATTR_stat | KIND_def;
+	sym->kind = ATTR_stat | KIND_def | (sym->kind & ATTR_mut);
 	sym->init = init;
 
 	// update the native call
@@ -3380,6 +3508,6 @@ symn ccAddCall(ccContext ctx, vmError call(nfcContext), const char *proto) {
 		nfc->out = sym->type->size / vm_stk_align;
 	}
 
-	dbgInfo("nfc: %02X, in: %U, out: %U, func: %T", nfcPos, nfc->in, nfc->out, nfc->sym);
+	dbgInfo("nfc: %02X, in: %U, out: %U, func: %T", (uint64_t) nfcPos, (uint64_t) nfc->in, (uint64_t) nfc->out, nfc->sym);
 	return sym;
 }

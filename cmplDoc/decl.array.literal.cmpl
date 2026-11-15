@@ -11,6 +11,7 @@
 - `{...{fill}, x: y}` — fill with a value, then overwrite selected elements.
 - `{...(int idx){eval}}` — fill every element via a generator function.
 - `{...(int idx){eval}, x: y}` — initialize the selected elements first (they must form a contiguous prefix starting at index 0), then fill the remaining elements via the generator.
+- `{...!(int idx){eval}}` — fill every element via a pure generator function, constants are initialized at compile-time.
 */
 
 /// **Example**
@@ -30,6 +31,7 @@ float64 declArrLitFillValue[5] = { ...{8} };                                    
 float64 declArrLitFillValueOverwrite[5] = { ...{8}, 3: -9 };                            // {...{fill}, x: y} - fill with a value, then overwrite selected elements
 float64 declArrLitGenerated[5] = { ...(int i) {return i / 5.;} };                       // {...(int idx){eval}} - fill every element via a generator function
 float64 declArrLitGeneratedOverwrite[5] = { ...(int i) {return i / 5.;}, 0: -1, 1: -2 }; // {...(int idx){eval}, x: y} - seed the first elements, then generate the rest
+static float64 declArrLitGeneratedPure![5] = { ...!(int i) {return i * 2.;} };         // {...!(int idx){eval}} - fill every element via a pure generator function
 
 assertEq(0, declArrLitDefault[0]);
 assertEq(2, declArrLitElements[0]);
@@ -44,3 +46,4 @@ assertEq(8, declArrLitFillValueOverwrite[0]);
 assertEq(-9, declArrLitFillValueOverwrite[3]);
 assertEq(-1, declArrLitGeneratedOverwrite[0]);
 assertEq(-2, declArrLitGeneratedOverwrite[1]);
+static assert(declArrLitGeneratedPure[4] == 8);

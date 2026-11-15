@@ -284,6 +284,7 @@ void print_log(rtContext ctx, raiseLevel level, const char *file, int line, stru
 #define ERR_INVALID_CONST_ASSIGN "constants can not be assigned `%t`"
 #define ERR_INVALID_CONST_STORE "can not write to read only memory: @%06x"
 #define ERR_INVALID_CONST_EXPR "constant expression expected, got: `%t`"
+#define ERR_NOT_PURE_FUNCTION "function `%T` is not pure, it uses: `%T`"
 #define ERR_INVALID_DECLARATION "invalid declaration: `%s`"
 #define ERR_INVALID_FIELD_ACCESS "object reference is required to access the member `%T`"
 #define ERR_INVALID_STATIC_FIELD_INIT "static field can not be re-initialized `%t`"

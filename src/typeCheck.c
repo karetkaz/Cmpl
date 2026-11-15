@@ -103,6 +103,27 @@ static symn promote(ccContext cc, symn lht, symn rht) {
 	return NULL;
 }
 
+/// Check if the immutable value becomes writable through the variable: reference, slice or pointer.
+static int isMutableRefToConst(symn variable, astn value) {
+	symn type = variable->type;
+	if (type == NULL) {
+		return 0;
+	}
+	if (isArrayType(type)) {
+		if (isFixedSizeArray(type) && !isIndirect(variable)) {
+			// the elements are copied: `int a[4] = immutable_array;`
+			return 0;
+		}
+		return isConstRef(value, 1);
+	}
+	if (isIndirect(variable) && !isIndirect(type)) {
+		// value referenced: `int a& = immutable.member;`
+		return isConstRef(value, 0);
+	}
+	// note: the mutability of the variable does not cover the mutability of the members of an object
+	return 0;
+}
+
 ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 	if (variable == NULL || value == NULL || value->type == NULL) {
 		dieif(!variable, ERR_INTERNAL_ERROR);
@@ -131,7 +152,7 @@ ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 
 	if (valueRef != NULL && isEnumType(valueRef) && isArrayType(varType)) {
 		// an enumeration is an array of its values: `int values[] = Enum;`
-		symn values = enumValues(ctx, valueRef);
+		symn values = enumValues(valueRef);
 		if (values != NULL) {
 			valType = values->type;
 			valueRef = values;
@@ -141,6 +162,10 @@ ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 	if (mode & ATTR_mut) {
 		if (valueRef != NULL && isMutable(variable) && isIndirect(variable) && !isMutable(valueRef) && isVariable(valueRef)) {
 			// disable writing to an immutable var through a mutable reference: `int a& = immutable_int;`
+			return CAST_any;
+		}
+		if (isMutable(variable) && isVariable(variable) && isMutableRefToConst(variable, value)) {
+			// disable writing to immutable elements or members: `int a[] = immutable_array;`, `int a& = immutable.member;`
 			return CAST_any;
 		}
 		if (valueRef == NULL && isMutable(variable) && isIndirect(variable) && !isObjectType(variable->type) && !isArrayType(variable->type) && valType != ctx->type_ptr && valType != variable->type) {
@@ -433,7 +458,7 @@ static symn typeCheckEnumName(ccContext ctx, symn loc, astn ast, symn enm, int r
 		return NULL;
 	}
 
-	symn values = enumValues(ctx, enm);
+	symn values = enumValues(enm);
 	if (values == NULL || ctx->libc_enm == NULL || !(isDynamicSizeArray(name->type) || isFixedSizeArray(name->type))) {
 		if (raise) {
 			error(ctx->rt, ast->file, ast->line, ERR_INVALID_TYPE, ast);
@@ -579,9 +604,12 @@ static symn typeCheckRef(ccContext ctx, symn loc, astn ref, astn args, ccKind fi
 					// there is no variable behind the reference to be changed: `incr(&(x + 1))`
 					error(ctx->rt, arg->file, arg->line, ERR_ARGUMENT_NOT_VARIABLE, arg, sym);
 				}
+				else if (isMutableRefToConst(prm, varg)) {
+					// immutable variable, member or element: `incr(&constant.member)`, `fill(&constants)`
+					error(ctx->rt, arg->file, arg->line, ERR_ARGUMENT_NOT_MUTABLE, arg, sym);
+				}
 				else if (ref != NULL && !isMutable(ref) && !isArrayType(ref->type) && !isIndirect(ref->type)) {
-					// note: for arrays and objects the mutability of the variable
-					// does not cover the mutability of the elements or members
+					// note: for objects the mutability of the variable does not cover the mutability of the members
 					error(ctx->rt, arg->file, arg->line, ERR_ARGUMENT_NOT_MUTABLE, arg, sym);
 				}
 			}
@@ -591,10 +619,13 @@ static symn typeCheckRef(ccContext ctx, symn loc, astn ref, astn args, ccKind fi
 					warn(ctx->rt, arg->file, arg->line, WARN_PASS_ARG_BY_REF, arg, sym);
 				}
 				symn ref = linkOf(arg, 1);
-				if (ref != NULL && isVariable(ref) && !isMutable(ref)
+				if (isMutableRefToConst(prm, arg)) {
+					// immutable variable, member or element: `incr(constant.member)`, `fill(constants)`
+					error(ctx->rt, arg->file, arg->line, ERR_ARGUMENT_NOT_MUTABLE, arg, sym);
+				}
+				else if (ref != NULL && isVariable(ref) && !isMutable(ref)
 						&& !isArrayType(ref->type) && !isIndirect(ref->type)) {
-					// note: for arrays and objects the mutability of the variable
-					// does not cover the mutability of the elements or members
+					// note: for objects the mutability of the variable does not cover the mutability of the members
 					error(ctx->rt, arg->file, arg->line, ERR_ARGUMENT_NOT_MUTABLE, arg, sym);
 				}
 			}
@@ -707,6 +738,24 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 
 				ref->type = ast->type = ctx->type_rec;
 				return ast->type;
+			}
+			if (ref->kind == STATIC_kwd) {
+				// int n = static(a + 9); the value is evaluated by the code generator
+				if (args == ctx->void_tag || args->kind == OPER_com) {
+					if (raise) {
+						error(ctx->rt, ast->file, ast->line, ERR_INVALID_CONST_EXPR, ast);
+					}
+					dbgTraceAst(ast);
+					return NULL;
+				}
+				rType = typeCheck(ctx, loc, args, raise);
+				if (rType == NULL) {
+					dbgTraceAst(ast);
+					return NULL;
+				}
+				ast->op.rhso = castTo(ctx, args, rType);
+				ref->type = ast->type = rType;
+				return rType;
 			}
 			if (ref->kind == INLINE_kwd) {
 				// emit may contain instructions, but those are hidden in emit (like: emit.i64.sub).
@@ -866,7 +915,7 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 				// an enumeration is a dictionary of its values: `Enum["name"]`
 				return typeCheckEnumName(ctx, loc, ast, enm, raise);
 			}
-			symn values = enumValues(ctx, enm);
+			symn values = enumValues(enm);
 			if (values != NULL) {
 				astn array = lnkNode(ctx, values);
 				array->file = ast->op.lhso->file;
@@ -1209,6 +1258,11 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 			}
 			if (ast->kind != INIT_set && !isMutableVar(ast->op.lhso)) {
 				error(ctx->rt, ast->file, ast->line, ERR_INVALID_CONST_ASSIGN, ast);
+			}
+			else if (lVar != NULL && isVariable(lVar) && isMutable(lVar) && (ast->kind == INIT_set || isArrayType(lType))
+					&& isMutableRefToConst(lVar, ast->op.rhso)) {
+				// mutable reference to an immutable value: `{ member: immutable_int }`, `slice = immutable_array;`
+				error(ctx->rt, ast->file, ast->line, ERR_INVALID_MUTABLE_REF, ast->op.rhso);
 			}
 			if (lVar != NULL && isOptional(lVar)) {
 				// optional target receives null if the name is not found: `{ value: Enum[name] }`

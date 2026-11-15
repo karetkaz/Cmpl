@@ -25,7 +25,7 @@ struct Body {
 		float64 total_fx = 0;
 		float64 total_fy = 0;
 		for (int i = 0; i < planets.length; i += 1) {
-			Body other& = planets[i];
+			Body other! = planets[i];
 			if (self == pointer(other)) {
 				continue;
 			}

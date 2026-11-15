@@ -4,7 +4,12 @@
 
 /// Retrieves the instruction pointer (IP) of the last emitted opcode
 static vmInstruction lastIp(rtContext ctx) {
-	return (vmInstruction) (ctx->_mem + ctx->vm.pc);
+	vmInstruction res = (vmInstruction) (ctx->_mem + ctx->vm.pc);
+	if ((void*) res == ctx->_beg) {
+		// make valgrind happy
+		res->opc = opc_nop;
+	}
+	return res;
 }
 
 /// Determines whether a given offset can be converted to a shorter form, like: `dup`, `set`, `mov`

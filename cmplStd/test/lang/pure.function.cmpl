@@ -1,0 +1,143 @@
+// test the compile-time evaluation of constant expressions and static variables
+
+/// recursive pure function
+int pureFact!(int n) {
+	if (n < 2) {
+		return 1;
+	}
+	return n * pureFact(n - 1);
+}
+
+/// pure function invoking itself twice
+int pureFibRec!(int n) {
+	if (n < 2) {
+		return n;
+	}
+	return pureFibRec(n - 1) + pureFibRec(n - 2);
+}
+
+/// pure function with local variables and loop
+int pureFib!(int n) {
+	int a = 0;
+	int b = 1;
+	for (int i = 0; i < n; i += 1) {
+		int c = a + b;
+		a = b;
+		b = c;
+	}
+	return a;
+}
+
+/// pure function invoking the pure function passed as argument
+int pureApply!(int fn(int n), int n) {
+	return fn(n);
+}
+
+/// forward declared pure functions invoking each other
+struct pureParity {
+	static bool isOdd!(int n);
+	static bool isEven!(int n) {
+		return n == 0 ? true : isOdd(n - 1);
+	}
+	static bool isOdd!(int n) {
+		return n == 0 ? false : isEven(n - 1);
+	}
+}
+
+/// inline expressions are expanded, not invoked
+inline pureSqr(int n) = n * n;
+inline pureCube(int n) = n * pureSqr(n);
+
+// condition of static if: inline expressions
+static if (pureSqr(5) == 25 && pureCube(3) == 27) {
+	inline pureStaticIf = 1;
+}
+assert(pureStaticIf == 1);
+
+// condition of static if: already implemented functions
+static if (pureFact(5) == 120 && pureFibRec(10) == 55 && pureParity.isEven(10)) {
+	inline pureStaticIfCall = 1;
+}
+assert(pureStaticIfCall == 1);
+
+/// function with a static if invoking an already implemented function
+int pureDouble!(int n) {
+	static if (pureFib(10) == 55) {
+		return n * 2;
+	}
+	return n;
+}
+
+// pure native functions
+static if (float64.sin(0.) == 0 && float64.pow(2., 10.) == 1024 && uint32.pop(0xff) == 8) {
+	inline pureNative = 1;
+}
+assert(pureNative == 1);
+
+// length of an array
+int pureArray[pureCube(2)] = {};
+assert(pureArray.length == 8);
+int pureArrayFib[pureFibRec(2)] = {};
+assert(pureArrayFib.length == 1);
+int pureArrayDouble[pureDouble(pureFact(3))] = {};
+assert(pureArrayDouble.length == 12);
+
+// values of an enumeration: inline expressions only
+enum: int32 {
+	pureEnumSqr: pureSqr(11),
+	pureEnumFib: pureFib(11),
+	pureEnumCube: pureCube(4),
+	pureEnumFibRec: pureFibRec(11),
+	pureEnumSqrt: int32(float64.sqrt(144.)),
+}
+assert(pureEnumSqr == 121);
+assert(pureEnumCube == 64);
+assert(pureEnumSqrt == 12);
+
+// packing of a record
+struct purePacked: pureSqr(1) {
+	uint8 a;
+	uint32 b;
+}
+static assert(sizeof(purePacked) == 5);
+struct purePackedFib: pureFibRec(3) {
+	uint8 a;
+	uint32 b;
+}
+static assert(sizeof(purePackedFib) == 6);
+
+// static variables initialized by the already implemented functions
+static int pureStaticFact! = pureFact(5);
+static int pureStaticFib! = pureFib(10);
+static int pureStaticFibRec! = pureFibRec(20);
+static bool pureStaticParity! = pureParity.isEven(10) && pureParity.isOdd(7);
+static int pureStaticApply! = pureApply(pureFact, 4);
+static int pureStaticSum! = pureStaticFact + pureStaticFib;
+static int pureStaticTable![4] = { pureFact(1), pureFact(2), pureFact(3), pureFact(4) };
+static int pureStaticMutable = pureFib(12);
+assert(pureStaticFact == 120);
+assert(pureStaticFib == 55);
+assert(pureStaticFibRec == 6765);
+assert(pureStaticParity);
+assert(pureStaticApply == 24);
+assert(pureStaticSum == 175);
+assert(pureStaticTable[3] == 24);
+assert(pureStaticMutable == 144);
+
+// not a constant: the forward declared function is implemented after the variable
+struct pureLate {
+	static int mul7!(int n);
+	static int value! = mul7(6);
+	static int mul7!(int n) {
+		return n * 7;
+	}
+}
+assert(pureLate.value == 42);
+
+// the same functions invoked at run-time
+int pureArg = 6;
+assert(pureFact(pureArg) == 720);
+assert(pureFib(pureArg) == 8);
+assert(pureApply(pureFib, pureArg) == 8);
+assert(pureParity.isEven(pureArg));
+assert(!pureParity.isOdd(pureArg));

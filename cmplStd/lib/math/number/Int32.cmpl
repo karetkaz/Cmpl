@@ -4,8 +4,8 @@ struct Uint32: 4 {
 
 	enum {
 		bits: 32,
-		min: 0x00000000U,
-		max: 0xffffffffU,
+		min: 0u,
+		max: ~min,
 	}
 
 	inline u32(Uint32 x) = uint32(x.value);
@@ -242,8 +242,8 @@ struct Int32: 4 {
 
 	enum {
 		bits: Uint32.bits,
-		max: 1 << bits - 1,
-		min: ~max,
+		min: 1d << bits - 1,
+		max: ~min,
 	}
 
 	inline i32(Int32 x) = int32(x.value);

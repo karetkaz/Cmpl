@@ -409,7 +409,7 @@ symn install(ccContext ctx, const char *name, ccKind kind, size_t size, symn typ
 
 	symn def = newSymn(ctx, kind);
 	if (def != NULL) {
-		size_t length = strlen(name) + 1;
+		size_t length = strlen(name);
 		unsigned hash = rehash(name, length);
 		def->name = ccUniqueStr(ctx, (char *) name, length, hash);
 		def->owner = ctx->owner;
@@ -618,7 +618,7 @@ symn lookup(ccContext ctx, symn sym, astn ref, astn arguments, ccKind filter, in
 	return aliasOf(best);
 }
 
-symn enumValues(ccContext ctx, symn type) {
+symn enumValues(symn type) {
 	if (type == NULL || !isEnumType(type)) {
 		return NULL;
 	}

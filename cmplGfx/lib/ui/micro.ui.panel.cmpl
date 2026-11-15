@@ -147,7 +147,7 @@ struct TabPage: Layout {
 /// Select is a dropdown: a header showing the selected option, which expands a list of options when clicked
 struct Select: Layout {
 	/// The text displayed on the header
-	char text[];
+	char text![];
 	char states[2][]; // fixme: initialize: = {"<", "^"};
 
 	Button selected&? = null;

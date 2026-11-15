@@ -85,8 +85,7 @@ vmError dbgError(dbgContext ctx, vmError error, size_t pc, size_t ss, void *sp, 
 		libc *nativeCalls = rt->vm.nfc;
 		symn nc = nativeCalls[ip->rel]->sym;
 		error(rt, file, line, ERR_EXEC_NATIVE_CALL, errMsg, pc, fun, offs, nc);
-	}
-	else {
+	} else {
 		error(rt, file, line, ERR_EXEC_INSTRUCTION, errMsg, pc, fun, offs, ip);
 	}
 	// print stack trace including this function
@@ -151,7 +150,7 @@ static vmError exec(vmContext pu, const void *extra) {
 				return debugger(dbg, illegalState, pc, ssReset, sp, -1);
 			}
 
-			vmError error = debugger(dbg, noError, pc, ssReset, sp, 0);
+			vmError error = debugger(dbg, noError, pc, st - sp, sp, 0);
 			if (error != noError) {
 				// abort execution from debugger
 				return error;

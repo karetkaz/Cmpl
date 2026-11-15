@@ -13,10 +13,10 @@ CMPL_DOC="$CMPL_BIN/Cmpl.md"
 #BIN_WCC="$CMPL_BIN/wcc"
 
 #make clean BINDIR="$CMPL_BIN"
-make -j 12 cmpl libFile.so libGfx.so BINDIR="$CMPL_BIN"
+make -j 12 cmpl libFile.so libGfx.so BINDIR="$CMPL_BIN" || exit 1
 
 if [ -n "$BIN_EMC" ]; then
-	make -j 12 cmpl.js libFile.wasm libGfx.wasm BINDIR="$BIN_EMC"
+	make -j 12 cmpl.js libFile.wasm libGfx.wasm BINDIR="$BIN_EMC" || exit 1
 	$CMPL_HOME/extras/web/testsGen.sh>"$BIN_EMC/../tests.js"
 fi
 
@@ -94,14 +94,18 @@ esac
 
 TEST_FILES="$CMPL_HOME/cmplFile/test/*.cmpl"
 
+TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/cmplDoc/*.cmpl)"
+TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/cmplDoc/**/*.cmpl)"
+
 TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/cmplStd/test/*.cmpl)"
 TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/cmplStd/test/**/*.cmpl)"
-TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/wip/cmplStd/test/*.cmpl)"
-TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/wip/cmplStd/test/**/*.cmpl)"
 TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/cmplStd/test/extra/**/*.cmpl)"
 
 TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/cmplGfx/test/*.cmpl)"
 TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/cmplGfx/test/**/*.cmpl)"
+
+TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/wip/cmplStd/test/*.cmpl)"
+TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/wip/cmplStd/test/**/*.cmpl)"
 TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/wip/cmplGfx/test/*.cmpl)"
 TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/wip/cmplGfx/test/**/*.cmpl)"
 

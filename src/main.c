@@ -253,7 +253,14 @@ static const char **escapeXML() {
 static const char **escapeJSON() {
 	static const char *escape[256] = {0};
 	if (escape[0] == NULL) {
-		escape[0] = "\\u0000";
+		// all control characters must be escaped
+		static char control[32][8];
+		for (int i = 0; i < 32; i++) {
+			snprintf(control[i], sizeof(control[i]), "\\u%04x", i);
+			escape[i] = control[i];
+		}
+		escape['\b'] = "\\b";
+		escape['\f'] = "\\f";
 		escape['\n'] = "\\n";
 		escape['\r'] = "\\r";
 		escape['\t'] = "\\t";
@@ -525,6 +532,7 @@ static void dumpAstXML(FILE *out, const char **esc, astn ast, dmpMode mode, int 
 		case TOKEN_val:
 		case RECORD_kwd:
 		case INLINE_kwd:
+		case STATIC_kwd:
 			printFmt(out, esc, " value=\"%?t\" />\n", ast);
 			break;
 
@@ -1336,7 +1344,7 @@ static void textPostProfile(userContext ctx) {
 				double timeOther = (firstStmt->total - firstStmt->time) / CLOCKS_PER_MILLIS;
 
 				printFmt(out, esc, "%?s:%?u:[.%06x, .%06x): hits(%D%?+D), time(%.3F%?.3F ms): %?T\n",
-					fun->file, fun->line, fun->offs, fun->offs + fun->size, firstStmt->hits, -traps, timeTotal, -timeOther, fun
+					fun->file, fun->line, fun->offs, fun->offs + fun->size, (int64_t) firstStmt->hits, -(int64_t) traps, timeTotal, -timeOther, fun
 				);
 			}
 
@@ -1344,12 +1352,12 @@ static void textPostProfile(userContext ctx) {
 				size_t symOffs = stmt->start - fun->offs;
 				if (stmt->group == 0) {
 					printFmt(out, esc, "%?s:%?u:[.%06x, .%06x) hits(%D), instructions(%D%?+D): <%?.T+%d>\n",
-						stmt->file, stmt->line, stmt->start, stmt->end, stmt->hits, stmt->exec, -stmt->traps, fun, symOffs
+						stmt->file, stmt->line, stmt->start, stmt->end, (int64_t) stmt->hits, (int64_t) stmt->exec, -(int64_t) stmt->traps, fun, symOffs
 					);
 				}
 				else if (ctx->profNotExecuted) {
 					printFmt(out, esc, "%?s:%?u:[.%06x, .%06x) group[%d], instructions(%D%?+D): <%?.T+%d>\n",
-						stmt->file, stmt->line, stmt->start, stmt->end, stmt->group, stmt->exec, -stmt->traps, fun, symOffs
+						stmt->file, stmt->line, stmt->start, stmt->end, stmt->group, (int64_t) stmt->exec, -(int64_t) stmt->traps, fun, symOffs
 					);
 				}
 			}
@@ -2115,13 +2123,17 @@ static vmError dbgDebug(dbgContext ctx, vmError error, size_t pc, size_t ss, voi
 		if (dbg != NULL && dbg->file != NULL && dbg->line > 0) {
 			printFmt(out, esc, "%s:%u: ", dbg->file, dbg->line);
 		}
-		printFmt(out, esc, ERR_EXEC_INSTRUCTION"\n", breakCause, pc, fun, funOffs, vmPointer(rt, pc));
+		const void *ip = vmPointer(rt, pc);
+		if (usr->hideOffsets) {
+			pc = funOffs = 0;
+		}
+		printFmt(out, esc, ERR_EXEC_INSTRUCTION"\n", breakCause, pc, fun, funOffs, ip);
 		if (out != stdout && out != stderr) {
 			// print the error message also to the console
 			if (dbg != NULL && dbg->file != NULL && dbg->line > 0) {
 				printFmt(con, esc, "%s:%u: ", dbg->file, dbg->line);
 			}
-			printFmt(con, esc, ERR_EXEC_INSTRUCTION"\n", breakCause, pc, fun, funOffs, vmPointer(rt, pc));
+			printFmt(con, esc, ERR_EXEC_INSTRUCTION"\n", breakCause, pc, fun, funOffs, ip);
 		}
 	}
 	if (breakMode & brkTrace) {

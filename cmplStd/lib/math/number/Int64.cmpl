@@ -4,8 +4,8 @@ struct Uint64: 8 {
 
 	enum {
 		bits: 64,
-		min: 0x0000000000000000,
-		max: 0xffffffffffffffff,
+		min: 0U,
+		max: ~min,
 	}
 
 	inline u64(Uint64 x) = x.value;
@@ -244,8 +244,8 @@ struct Int64: 8 {
 
 	enum {
 		bits: Uint64.bits,
-		max: 1U << bits - 1,
-		min: ~max,
+		min: 1D << bits - 1,
+		max: ~min,
 	}
 
 	inline i64(Int64 x) = int64(x.value);

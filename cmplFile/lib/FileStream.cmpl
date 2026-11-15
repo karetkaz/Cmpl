@@ -2,7 +2,7 @@
 struct FileReader: ByteReader {
 	File file;
 
-	int read^(FileReader this, uint8 bytes[]) {
+	int read^(FileReader this, uint8 bytes&[]) {
 		return File.read(this.file, &bytes);
 	}
 

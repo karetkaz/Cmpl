@@ -1,0 +1,86 @@
+// test the compile-time execution of statements: `static assert(...);`
+
+/// pure function validating its argument
+int32 staticStmtChecked!(int32 n) {
+	assert(n > 0, "n must be positive", n);
+	return n;
+}
+
+/// pure function with a loop
+int32 staticStmtSum!(int32 n) {
+	int32 sum = 0;
+	for (int32 i = 1; i <= n; i += 1) {
+		sum += i;
+	}
+	return sum;
+}
+
+inline staticStmtSqr(int n) = n * n;
+
+// global scope: asserts with and without message
+static assert(true);
+static assert(staticStmtSqr(4) == 16);
+static assert(staticStmtSum(10) == 55, "sum of the first 10 numbers");
+static assert(staticStmtChecked(3) == 3);
+static assertEq(55, staticStmtSum(10));
+
+// invocation of a pure function
+static staticStmtChecked(1);
+
+// inside a record: validate the constants
+struct StaticStmtFixed {
+	int32 bits = 0;
+
+	enum: int32 {
+		precision: 20,
+		one: 1 << precision,
+	}
+
+	static assert(precision > 0 && precision <= 30, "precision must be between 1 and 30");
+	static assert(one == 1048576);
+
+	// executed when the declaration is finished: the size of the record is known
+	static assert(sizeof(StaticStmtFixed) == 4, "size of the enclosing record");
+}
+
+// static constants can be used as operands and as details
+static int32 staticStmtConst! = staticStmtSum(4);
+static assert(staticStmtConst == 10, "static constant", staticStmtConst);
+static assert(staticStmtSqr(staticStmtConst) == 100);
+
+// inside a function
+int32 staticStmtInFunction(int32 n) {
+	static assert(staticStmtSqr(3) == 9, "inside a function");
+	return n + 1;
+}
+assert(staticStmtInFunction(1) == 2);
+
+// inside the unreachable block of a static if the statement is not executed
+static if (false) {
+	static assert(false, "unreachable");
+	static abort("unreachable");
+}
+static if (true) {
+	static assert(true, "reachable");
+} else {
+	static error("unreachable");
+}
+
+// nothing is executed at run-time, the pure functions still can be invoked
+int32 staticStmtArg = 4;
+assert(staticStmtChecked(staticStmtArg) == 4);
+assert(staticStmtSum(staticStmtArg) == 10);
+
+// size of a type is a constant
+struct StaticStmtPacked: 1 {
+	uint8 a;
+	uint32 b;
+}
+static assert(sizeof(StaticStmtPacked) == 5, "packed record");
+static assert(sizeof(StaticStmtFixed) == 4 && sizeof(float64) == 8);
+static if (sizeof(StaticStmtPacked) == 5) {
+	inline staticStmtSizeof = 1;
+}
+assert(staticStmtSizeof == 1);
+int32 staticStmtSized[sizeof(StaticStmtPacked)] = {};
+assert(staticStmtSized.length == 5);

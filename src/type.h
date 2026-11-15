@@ -183,7 +183,7 @@ static inline symn enumSignature(symn type) {
 int isEnumTable(symn sym);
 
 /// The hidden static array containing the values of an enumeration, in declaration order.
-symn enumValues(ccContext ctx, symn type);
+symn enumValues(symn type);
 
 /// The `required` argument of a runtime lookup by name `Enum[name]`, null if the expression is not a lookup.
 astn enumLookupRequired(ccContext ctx, astn ast);

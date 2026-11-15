@@ -36,25 +36,10 @@ static struct Parser {
 		 */
 		static void error(Node this, char message[*]) {
 			Lexer.Token token = this.token;
-			char text[] = this.text;
+			char text![] = this.text;
 			int32 position = this.position;
 			abort(message, token, text, position);
 		}
-	}
-
-	/**
-	 * Constructs a Node with the specified token, position, and text.
-	 *
-	 * @param token the token associated with this node
-	 * @param position the position of the token in the input
-	 * @param text the text value of this node
-	 */
-	Node Node(Lexer.Token token, int32 position, char text![]) {
-		return {
-			token: token,
-			position: position,
-			text: text,
-		};
 	}
 
 	// forward declaration, `unary` and `binary` are mutually recursive
@@ -71,19 +56,31 @@ static struct Parser {
 	Node unary(Lexer lexer&) {
 		Lexer.Token token = lexer.nextToken();
 		if (token == Lexer.Token.Value) {
-			return Node(token, lexer.getPosition(), lexer.getText());
+			return {
+				token: token,
+				position: lexer.getPosition(),
+				text: lexer.getText(),
+			};
 		}
 
 		if (token == Lexer.Token.Fun) {
 			int32 position = lexer.getPosition();
 			if (lexer.nextToken() == Lexer.Token.RParen) {
 				// allow empty list arguments: '(' ')'
-				return Node(token, position, token.text);
+				return {
+					token: token,
+					position: position,
+					text:token.text
+				};
 			}
 
 			lexer.backToken();
-			Node fun = Node(token, position, token.text);
-			fun.right = binary(lexer, 0);
+			Node fun = {
+				token: token,
+				position: position,
+				text: token.text,
+				right: binary(lexer, 0),
+			};
 			token = lexer.nextToken();
 			if (token != Lexer.Token.RParen) {
 				lexer.error("Right parenthesis expected, got", token);
@@ -92,8 +89,12 @@ static struct Parser {
 		}
 
 		if (token == Lexer.Token.Idx) {
-			Node idx = Node(token, lexer.getPosition(), token.text);
-			idx.right = binary(lexer, 0);
+			Node idx = {
+				token: token,
+				position: lexer.getPosition(),
+				text: token.text,
+				right: binary(lexer, 0),
+			};
 			token = lexer.nextToken();
 			if (token != Lexer.Token.RBracket) {
 				lexer.error("Right bracket expected, got", token);
@@ -105,9 +106,12 @@ static struct Parser {
 			lexer.error("Unary operator expected", token);
 		}
 
-		Node node = Node(Lexer.getUnary(token), lexer.getPosition(), token.text);
-		node.right = unary(&lexer);
-		return node;
+		return {
+			token: Lexer.getUnary(token),
+			position: lexer.getPosition(),
+			text: token.text,
+			right: unary(&lexer),
+		};
 	}
 
 	/**
@@ -160,9 +164,13 @@ static struct Parser {
 				}
 			}
 
-			Node node = Node(token, lexer.getPosition(), token.text);
-			node.right = binary(&lexer, token.precedence);
-			node.left = root;
+			Node node = {
+				token: token,
+				position: lexer.getPosition(),
+				text: token.text,
+				right: binary(&lexer, token.precedence),
+				left: root,
+			};
 			root = node;
 		}
 

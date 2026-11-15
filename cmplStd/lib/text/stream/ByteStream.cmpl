@@ -100,7 +100,7 @@ struct CopyReader: ByteReader {
 	ByteReader source;
 	ByteWriter clone;
 
-	int read^(CopyReader this, uint8 bytes[]) {
+	int read^(CopyReader this, uint8 bytes&[]) {
 		int result = this.source.read(&bytes);
 		if (result > 0) {
 			this.clone.write(bytes[...result]);

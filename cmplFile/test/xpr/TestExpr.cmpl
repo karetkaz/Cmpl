@@ -483,13 +483,14 @@ void assertEquals(float64 expected, char expression![], float64 epsilon, bool gr
 }
 
 // the expression evaluated by `assertError`, `recover` passes only a pointer to the action
-static struct ErrorCase {
-	char expression[] = "";
+struct ErrorCase {
+	char expression![];
 }
+static ErrorCase errorCase = { expression: "" };
 
 // only parse and evaluate, so a failing assertion can not be mistaken for the expected error
 static void evaluateError(pointer args) {
-	Parser.Node root = Parser.parse(ErrorCase.expression);
+	Parser.Node root = Parser.parse(errorCase.expression);
 	TestEvaluator evaluator = {
 		root: root,
 		group: false,
@@ -500,7 +501,7 @@ static void evaluateError(pointer args) {
 
 // the evaluation must abort, the message can not be checked, it is printed by the failing operation
 void assertError(char expression![], char message[*]) {
-	ErrorCase.expression = expression;
+	errorCase.expression = expression;
 	int32 error = recover(null, evaluateError);
 	if (error == recover.noError) {
 		abort("Error expected", expression, message);
