@@ -630,6 +630,18 @@ symn enumValues(symn type) {
 	return NULL;
 }
 
+symn enumNames(symn type) {
+	if (type == NULL || !isEnumType(type)) {
+		return NULL;
+	}
+	for (symn field = type->fields; field != NULL; field = field->next) {
+		if (field->name != NULL && isVariable(field) && isStatic(field) && strcmp(field->name, tag_enum_names) == 0) {
+			return field;
+		}
+	}
+	return NULL;
+}
+
 astn castTo(ccContext ctx, astn ast, symn type) {
 	dieif(ctx->rt->vm.nfc, "Compiler state closed");
 	if (type == NULL) {

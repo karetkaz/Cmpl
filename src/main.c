@@ -371,6 +371,7 @@ struct userContextRec {
 	unsigned genStaticGlobals:1;
 	unsigned errPrivateAccess:1;
 	unsigned errUninitialized:1;
+	unsigned errOptionalAssign:1;
 	unsigned checkArrayBounds:1;
 	unsigned runsInTestMode:1;
 	unsigned preferNativeCalls:1;
@@ -2299,6 +2300,7 @@ int main(int argc, char *argv[]) {
 	extra.foldInstruction = 1;
 	extra.errPrivateAccess = 1;
 	extra.errUninitialized = 1;
+	extra.errOptionalAssign = 1;
 	extra.checkArrayBounds = 1;
 	extra.preferNativeCalls = 1;
 	extra.genDebugInformation = 1;
@@ -2906,6 +2908,10 @@ int main(int argc, char *argv[]) {
 					extra.errUninitialized = !on;
 					arg2 += 8;
 				}
+				else if (strBegins(arg2 + 1, "optional")) {
+					extra.errOptionalAssign = !on;
+					arg2 += 9;
+				}
 				else if (strBegins(arg2 + 1, "public")) {
 					extra.errPrivateAccess = !on;
 					arg2 += 7;
@@ -3025,6 +3031,7 @@ int main(int argc, char *argv[]) {
 	cc->genStaticGlobals = extra.genStaticGlobals != 0;
 	cc->errPrivateAccess = extra.errPrivateAccess != 0;
 	cc->errUninitialized = extra.errUninitialized != 0;
+	cc->errOptionalAssign = extra.errOptionalAssign != 0;
 	cc->home = detectHomeFolder(cc, argv[0]);
 
 	if (install & installLibs) {

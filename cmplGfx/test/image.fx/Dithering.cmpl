@@ -429,7 +429,7 @@ int32 onEvent(int32 action, int32 button, int32 x, int32 y) {
 	}
 
 	static Image offsOld = Image(back);
-	static pointer methodOld& = null;
+	static pointer methodOld = null;
 	static int levelsOld = -1;
 	static bool grayOld = false;
 
@@ -443,7 +443,7 @@ int32 onEvent(int32 action, int32 button, int32 x, int32 y) {
 		return Window.timeoutMax;
 	}
 
-	Dithering method! = selDither.selectedData().as(Dithering);
+	Dithering method? = selDither.selectedData().as(Dithering);
 	if (method == null) {
 		return Window.timeoutMax;
 	}

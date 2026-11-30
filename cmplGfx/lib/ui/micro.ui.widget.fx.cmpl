@@ -14,18 +14,17 @@ struct FxWidget: Widget {
 			return false;
 		}
 
-		Layout layout = view.as(Layout);
-		if (layout == null) {
-			return view.onKeyEvent(view, event) != State.ignored;
+		if (Layout layout? = view.as(Layout)) {
+			bool result = false;
+			for (int i = 0; i < layout.itemCount; i += 1) {
+				if (resetAll(layout.items[i].view, event)) {
+					result = true;
+				}
+			}
+			return result;
 		}
 
-		bool result = false;
-		for (int i = 0; i < layout.itemCount; i += 1) {
-			if (resetAll(layout.items[i].view, event)) {
-				result = true;
-			}
-		}
-		return result;
+		return view.onKeyEvent(view, event) != State.ignored;
 	}
 
 	// forward the drag event to the focused view
@@ -143,7 +142,7 @@ struct FxWidget: Widget {
 
 	/// returns true if the widget needs to show the original image
 	static bool showOriginal(Widget anyWidget) {
-		if (FxWidget widget = anyWidget.as(FxWidget)) {
+		if (FxWidget widget? = anyWidget.as(FxWidget)) {
 			return widget.showOriginal;
 		}
 		return false;

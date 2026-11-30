@@ -826,6 +826,15 @@ void printSym(FILE *out, const char **esc, symn sym, dmpMode mode, int indent) {
 		}
 	}
 
+	if (isDictType(sym)) {
+		// dictionary: `Value[Key]`
+		printSym(out, esc, dictValueType(sym), mode & (prSymQual | prOneLine), 0);
+		printFmt(out, esc, "[");
+		printSym(out, esc, dictKeyType(sym), mode & (prSymQual | prOneLine), 0);
+		printFmt(out, esc, "]");
+		return;
+	}
+
 	if (sym->name && *sym->name) {
 		if (pr_qual) {
 			printQualified(out, esc, sym);
@@ -1593,6 +1602,7 @@ static int isRecursive(list prev, void *data) {
 	}
 	return 0;
 }
+static void printDictItem(FILE *out, const char **esc, rtContext ctx, symn type, vmValue *val, list prev, dmpMode mode, int indent);
 static void printValue(FILE *out, const char **esc, rtContext ctx, symn var, vmValue *val, list prev, dmpMode mode, int indent) {
 	if (indent > 0) {
 		printFmt(out, esc, "%I", indent);
@@ -1734,6 +1744,48 @@ static void printValue(FILE *out, const char **esc, rtContext ctx, symn var, vmV
 			printValue(out, esc, ctx, varType, (vmValue *) varData, &node, mode & ~(prSymQual | prSymType), -indent);
 		}
 	}
+	else if (isDictType(typ)) {
+		// dictionary: {values, length, keys}
+		symn valueType = dictValueType(typ);
+		symn keyType = dictKeyType(typ);
+		vmOffs *dict = (vmOffs *) data;
+		char *values = vmPointer(ctx, dict[0]);
+		char *keys = vmPointer(ctx, dict[2]);
+		size_t length = values != NULL && keys != NULL ? dict[1] : 0;
+		if (valueType == NULL || keyType == NULL || (length > 0 && (!isValidOffset(ctx, values) || !isValidOffset(ctx, keys)))) {
+			printFmt(out, esc, "BadRef");
+		}
+		else if (mode & prOneLine) {
+			printFmt(out, esc, "...");
+		}
+		else {
+			size_t valueStep = isFixedSizeArray(valueType) ? valueType->size : refSize(valueType);
+			size_t keyStep = refSize(keyType);
+			printFmt(out, esc, "[%d] {", length);
+			for (size_t idx = 0; idx < length; idx += 1) {
+				if (idx > 0) {
+					printFmt(out, esc, ",");
+				}
+				printFmt(out, esc, "\n");
+				if (idx >= maxLogItems) {
+					printFmt(out, esc, "%I...", indent + 1);
+					break;
+				}
+				vmValue *key = (vmValue *) (keys + idx * keyStep);
+				vmValue *value = (vmValue *) (values + idx * valueStep);
+				if (isIndirect(valueType)) {
+					value = vmPointer(ctx, value->ref);
+				}
+				printDictItem(out, esc, ctx, keyType, key, &node, mode & ~(prSymQual | prSymType), indent + 1);
+				printFmt(out, esc, ": ");
+				printDictItem(out, esc, ctx, valueType, value, &node, mode & ~(prSymQual | prSymType), -(indent + 1));
+			}
+			if (length > 0) {
+				printFmt(out, esc, "\n%I", indent);
+			}
+			printFmt(out, esc, "}");
+		}
+	}
 	else if (typCast == CAST_arr) {
 		symn lenField = typ->fields;
 		if (lenField != NULL && isStatic(lenField)) {
@@ -1871,6 +1923,23 @@ static void printValue(FILE *out, const char **esc, rtContext ctx, symn var, vmV
 	if (mode & prSymType) {
 		printFmt(out, esc, ")");
 	}
+}
+
+static void printDictItem(FILE *out, const char **esc, rtContext ctx, symn type, vmValue *val, list prev, dmpMode mode, int indent) {
+	char *str = isStringType(type) && val != NULL ? vmPointer(ctx, val->ref) : NULL;
+	if (str == NULL || !isValidOffset(ctx, str)) {
+		printValue(out, esc, ctx, type, val, prev, mode, indent);
+		return;
+	}
+	// strings are slices of characters, may not be zero terminated
+	if (indent > 0) {
+		printFmt(out, esc, "%I", indent);
+	}
+	printFmt(out, esc, "%c", type_fmt_string_chr);
+	for (size_t i = 0; i < val->length; i += 1) {
+		printFmt(out, esc ? esc : escapeStr(), type_fmt_character, str[i]);
+	}
+	printFmt(out, esc, "%c", type_fmt_string_chr);
 }
 
 void printVal(FILE *out, const char **esc, rtContext ctx, symn var, void *val, dmpMode mode, int indent) {

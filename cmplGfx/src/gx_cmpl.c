@@ -820,7 +820,7 @@ static vmError mesh_save(nfcContext ctx) {
 	return noError;
 }
 
-static const char *const proto_mesh_normalize = "void normalize(Mesh mesh, float32 tolerance, float32 center&[3], float32 resize&[3])";
+static const char *const proto_mesh_normalize = "void normalize(Mesh mesh, float32 tolerance, float32 center&[4], float32 resize&[4])";
 static vmError mesh_normalize(nfcContext ctx) {
 	struct vector args[2];
 	rtContext rt = ctx->rt;

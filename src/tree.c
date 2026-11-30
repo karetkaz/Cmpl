@@ -311,6 +311,30 @@ static int isEnumValueAst(astn ast) {
 	return 0;
 }
 
+/// The dictionary of a lookup by key: `dictionary[key]` => `((Value[*])(.dictLookup(dictionary, type, key, required)))[0]`
+static astn dictLookupAst(astn ast) {
+	while (ast != NULL && ast->kind == OPER_fnc && ast->op.lhso == NULL) {
+		// parenthesised expression or cast
+		ast = ast->op.rhso;
+	}
+	if (ast == NULL || ast->kind != OPER_fnc || ast->op.lhso->kind != TOKEN_var) {
+		return NULL;
+	}
+	symn lookup = ast->op.lhso->id.link;
+	if (lookup == NULL || lookup->name == NULL || *lookup->name != '.') {
+		return NULL;
+	}
+	if (strcmp(lookup->name, tag_dict_lookup) != 0 && strcmp(lookup->name, tag_dict_lookup_int) != 0) {
+		return NULL;
+	}
+	// the first argument
+	astn args = ast->op.rhso;
+	while (args != NULL && args->kind == OPER_com) {
+		args = args->op.lhso;
+	}
+	return args;
+}
+
 /// Check if the expression can be changed: assigned, or referenced as mutable
 /// @param elements the elements of the array are changed, not the array itself (the reference to them).
 static int isMutableAst(astn ast, int elements) {
@@ -325,9 +349,15 @@ static int isMutableAst(astn ast, int elements) {
 		case OPER_adr:
 			return isMutableAst(ast->op.rhso, elements);
 
-		case OPER_idx:
+		case OPER_idx: {
+			astn dict = dictLookupAst(ast->op.lhso);
+			if (dict != NULL) {
+				// value of a dictionary: `dictionary[key]`
+				return isMutableAst(dict, 1);
+			}
 			// element or slice of the array: `array[index]`, `array[from ... to]`
 			return isMutableAst(ast->op.lhso, 1);
+		}
 
 		case OPER_dot:
 			if (isEnumValueAst(ast->op.lhso)) {

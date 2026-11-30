@@ -1,0 +1,177 @@
+// test assignment checks: fixed size arrays are copied only if the lengths are equal
+
+int32 fixed3[3] = {1, 2, 3};
+int32 fixed4[4] = {1, 2, 3, 4};
+float32 float3[3] = {1, 2, 3};
+int32 slice[] = fixed4;
+int32 carr[*] = fixed4;
+int32 value = 42;
+float64 number = 4.2;
+
+// initialize a fixed size array with another one: the elements are copied
+int32 copy3[3] = fixed3;
+fixed3[0] = 10;
+assert(copy3[0] == 1);
+assert(copy3[1] == 2);
+assert(copy3[2] == 3);
+
+// assign a fixed size array: the elements are copied, nothing else is overwritten
+int32 guardBefore = 77;
+int32 assign3[3] = {0, 0, 0};
+int32 guardAfter = 88;
+assign3 = fixed3;
+fixed3[1] = 20;
+assert(assign3[0] == 10);
+assert(assign3[1] == 2);
+assert(assign3[2] == 3);
+assert(guardBefore == 77);
+assert(guardAfter == 88);
+
+// chained assignment
+int32 chain3[3] = {0, 0, 0};
+chain3 = assign3 = copy3;
+assert(chain3[0] == 1);
+assert(assign3[2] == 3);
+
+// rows of a multi dimensional array
+int32 matrix[2][3] = {{1, 2, 3}, {4, 5, 6}};
+int32 row[3] = matrix[1];
+assert(row[0] == 4);
+row[2] = 60;
+matrix[0] = row;
+assert(matrix[0][2] == 60);
+assert(matrix[1][2] == 6);
+
+// members
+struct AssignCheckRecord {
+	int32 values[3];
+	int32 tail;
+}
+AssignCheckRecord record = {values: copy3, tail: 9};
+assert(record.values[2] == 3);
+assert(record.tail == 9);
+
+// fixed size array parameters are passed by reference, local copies are made by value
+int32 sumFixed(int32 values[3]) {
+	int32 local[3] = values;
+	local[0] = 100;
+	return local[0] + local[1] + local[2] + values[0];
+}
+assert(sumFixed(copy3) == 106);
+assert(copy3[0] == 1);
+
+//int32 err_longer[4] = fixed3;         // OK: compilation error: length of the arrays is different
+//int32 err_shorter[3] = fixed4;        // OK: compilation error: length of the arrays is different
+//int32 err_element[3] = float3;        // OK: compilation error: type of the array elements is different
+//int32 err_slice[4] = slice;           // OK: compilation error: length of the array is not known at compile time
+//int32 err_value[4] = value;           // OK: compilation error: array expected
+//int32 err_null[4] = null;             // OK: compilation error: null assigned to a fixed size array
+//int32 err_sliceElement[] = float3;    // OK: compilation error: type of the array elements is different
+//int32 err_sliceLength[] = carr;       // OK: compilation error: length of the array is not known
+//copy3 = fixed4;                       // OK: compilation error: length of the arrays is different
+//int32 err_param = sumFixed(fixed4);   // OK: compilation error: length of the arrays is different
+
+// the same checks are available at runtime
+inline strict = typename.canAssign.strict;
+inline canAssign(typename variable, variant value) = typename.canAssign(variable, value, 0);
+
+// fixed size arrays
+assert(canAssign(struct(fixed3), copy3));
+assert(canAssign(struct(fixed4), fixed4));
+assert(!canAssign(struct(fixed3), fixed4));
+assert(!canAssign(struct(fixed4), fixed3));
+assert(!canAssign(struct(fixed3), float3));
+assert(!canAssign(struct(fixed4), slice));
+assert(!canAssign(struct(fixed4), value));
+assert(!canAssign(struct(fixed4), null));
+
+// slices and pointers to elements
+assert(canAssign(struct(slice), fixed3));
+assert(canAssign(struct(slice), fixed4));
+assert(canAssign(struct(slice), slice));
+assert(canAssign(struct(slice), null));
+assert(!canAssign(struct(slice), float3));
+assert(!canAssign(struct(slice), carr));
+assert(!canAssign(struct(slice), value));
+assert(canAssign(struct(carr), fixed3));
+assert(canAssign(struct(carr), slice));
+assert(canAssign(struct(carr), carr));
+assert(!canAssign(struct(carr), float3));
+
+// values
+assert(canAssign(int32, value));
+assert(canAssign(float64, number));
+assert(canAssign(float64, value));
+assert(!typename.canAssign(float64, value, strict));
+assert(typename.canAssign(int32, value, strict));
+assert(!canAssign(int32, fixed3));
+assert(!canAssign(int32, null));
+assert(!canAssign(AssignCheckRecord, value));
+assert(canAssign(AssignCheckRecord, record));
+
+// pointers and variants reference any variable
+assert(canAssign(pointer, value));
+assert(canAssign(pointer, null));
+assert(canAssign(variant, record));
+
+// untyped pointers assigned to typed references: explicit conversion using emit
+static float64 emitValue = 42;
+pointer emitPointer = emitValue;
+float64 emitFromPtr&? = emitPointer;                    // warning: untyped pointer
+float64 emitFromEmit&? = inline(pointer(emitPointer));  // explicit, no warning
+float64 emitArray[*] = null;
+emitArray = inline(pointer(emitPointer));
+float64 emitElement = emitArray[0];
+assert(emitFromPtr == 42);
+assert(emitFromEmit == 42);
+assert(emitElement == 42);
+
+// the result of `as` is typed by its type argument
+struct AsBase: object {
+	int32 x = 1;
+}
+struct AsDerived: AsBase {
+	int32 y = 2;
+}
+AsDerived asDerived = {};
+AsBase asBase = asDerived;
+AsDerived asSame = asBase.as(AsDerived);
+AsBase asToBase = asBase.as(AsDerived);
+// AsDerived asWrong = asBase.as(AsBase);    // error: AsBase is not an AsDerived
+assert(asSame != null);
+assert(asSame.y == 2);
+assert(asToBase.x == 1);
+
+float64 asValue = 42;
+variant asVariant = asValue;
+float64 asRef&? = asVariant.as(float64);   // reference to the value
+float64 asCopy = asVariant.as(float64);    // copy of the value
+// int32 asWrongRef&? = asVariant.as(float64);    // error: float64 is not int32
+assert(asRef == 42);
+assert(asCopy == 42);
+
+// a failing cast results null for an optional target or when compared with null, otherwise it is an invalid memory access
+struct AsOther: AsBase {
+}
+AsOther asFailed? = asBase.as(AsOther);
+bool asFailedNull = asFailed == null;
+bool asFailedCompare = asBase.as(AsOther) == null;
+bool asPassedCompare = asBase.as(AsDerived) != null;
+int32 asFailedValue? = asVariant.as(int32);
+bool asFailedValueNull = asFailedValue == null;
+bool asFailedValueCompare = asVariant.as(int32) == null;
+// AsOther asRaise = asBase.as(AsOther);    // runtime error: invalid memory access
+// int32 asRaiseValue = asVariant.as(int32);    // runtime error: invalid memory access
+assert(asFailedNull);
+assert(asFailedCompare);
+assert(asPassedCompare);
+assert(asFailedValueNull);
+assert(asFailedValueCompare);
+
+// the optional cast can be used explicitly, the result is null if the cast fails
+AsOther asExplicit? = asBase.asOptional(AsOther);
+AsDerived asExplicitPassed? = asBase.asOptional(AsDerived);
+int32 asExplicitValue? = asVariant.asOptional(int32);
+bool asExplicitNull = asExplicit == null && asExplicitValue == null;
+assert(asExplicitNull);
+assert(asExplicitPassed.y == 2);

@@ -15,7 +15,7 @@
 - [x] [Fixed-size arrays](#fixed-size-arrays): `int fixed[30];` (length known by the compiler)
 - [x] [Dynamic-size arrays](#dynamic-size-arrays): `int dynamic[] = fixed;` (length known at runtime)
 - [x] [Unknown-size arrays](#unknown-size-arrays): `int memcmp(uint8 a[*], uint8 b[*], int size);` (length known by the developer)
-- [ ] Associative arrays: `double constants[string] = {"pi": 3.1415, ...};`
+- [x] [Dictionaries](#dictionaries): `float64 constants[string] = {pi: 3.1415, ...};` (values looked up by key)
 
 ### Enumerations are enumerations:
 - [x] Enumeration values are named constants of a given base type (number, object, function, ...).
@@ -23,7 +23,7 @@
 - [x] Enumeration type is an object: `int field = EnumName.field;`.
 - [x] Enumeration type is an array: `int array[] = EnumName;` or `int field = EnumName[0];`.
 - [x] Enumeration type is a dictionary: `int field = EnumName["field"];`.
-- [ ] Enumeration type is an associative array: `int array[string] = EnumName;`.
+- [x] Enumeration type is an associative array: `int array[string] = EnumName;`.
 
 ### Expressions can be aliased with the `inline` keyword.
 - [x] aliasing a type: `inline double = float64;`

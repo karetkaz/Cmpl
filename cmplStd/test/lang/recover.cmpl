@@ -28,7 +28,7 @@ void abortExecution(pointer args) {
 }
 
 void invalidMemoryAccess(pointer args) {
-	int32 i32Ref& = null;
+	int32 i32Ref&? = null;
 	int i32Val = i32Ref;
 }
 

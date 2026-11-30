@@ -103,6 +103,39 @@ static symn promote(ccContext cc, symn lht, symn rht) {
 	return NULL;
 }
 
+/// Check if the builtin symbol has the given name, used at runtime, when the compiler context is not available.
+static int isNamed(symn sym, const char *name) {
+	return sym->name == name || (sym->name != NULL && strcmp(sym->name, name) == 0);
+}
+
+/// Check if the type is the builtin `pointer` type.
+static int isPointerType(ccContext ctx, symn type) {
+	if (ctx != NULL) {
+		return type == ctx->type_ptr;
+	}
+	// runtime: the compiler context is not available
+	return isTypename(type) && castOf(type) == CAST_ptr && isNamed(type, type_name_ptr);
+}
+
+/// Check if the type is the builtin `variant` type.
+static int isVariantType(ccContext ctx, symn type) {
+	if (ctx != NULL) {
+		return type == ctx->type_var;
+	}
+	return isTypename(type) && castOf(type) == CAST_var && isNamed(type, type_name_var);
+}
+
+/// Check if the symbol is a function or a reference to a function.
+static int isFunctionRef(ccContext ctx, symn sym) {
+	if (sym->type == NULL) {
+		return 0;
+	}
+	if (ctx != NULL) {
+		return sym->type == ctx->type_fun;
+	}
+	return isInvokable(sym) && sym->type != sym && isTypename(sym->type) && castOf(sym->type) == CAST_ptr && isNamed(sym->type, type_name_fun);
+}
+
 /// Check if the immutable value becomes writable through the variable: reference, slice or pointer.
 static int isMutableRefToConst(symn variable, astn value) {
 	symn type = variable->type;
@@ -124,6 +157,134 @@ static int isMutableRefToConst(symn variable, astn value) {
 	return 0;
 }
 
+/// The way the assignment is done: by value, by reference, object reference, slice or variant.
+static ccKind assignKind(symn variable) {
+	ccKind cast = castOf(variable);
+	if (isTypename(variable)) {
+		if (isFixedSizeArray(variable)) {
+			// the elements are copied
+			return CAST_val;
+		}
+		cast = refCast(variable);
+	}
+	switch (cast) {
+		default:
+			return CAST_val;
+
+		case CAST_ptr:
+		case CAST_obj:
+		case CAST_arr:
+		case CAST_var:
+			return cast;
+	}
+}
+
+/// Check if the type is the same as base, or it is extending it.
+static int isBaseType(symn base, symn type, ccKind varCast) {
+	for (symn sym = type; sym != NULL; sym = sym->type) {
+		if (sym == base) {
+			return 1;
+		}
+		// TODO: there should be a check if object is in the type hierarchy
+		if ((varCast != CAST_ptr && varCast != CAST_obj) || (castOf(sym) != CAST_ptr && castOf(sym) != CAST_obj)) {
+			// check base type only if it is a reference type
+			break;
+		}
+		if (isArrayType(sym) || isFunction(sym)) {
+			break;
+		}
+		if (sym == sym->type) {
+			// typename is the last type in the chain
+			break;
+		}
+	}
+	return 0;
+}
+
+/// Check if the types are the same, without any conversion of the value.
+static int isSameType(symn varType, symn valType) {
+	if (varType == valType) {
+		return 1;
+	}
+	if (isEnumType(valType) && valType->type == varType) {
+		// value of an enumeration assigned to its base type: `Info info = Enum.value;`
+		return 1;
+	}
+	if (valType->size == varType->size) {
+		// one of the types is a static extension over a base type
+		symn valBase = staticBaseType(valType);
+		symn varBase = staticBaseType(varType);
+		if (valBase != NULL && valBase == varBase) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/// Check if the elements of an array can be referenced or copied as the elements of the other one.
+static int isSameElement(ccContext ctx, symn varType, symn valType) {
+	if (varType == NULL || valType == NULL) {
+		return 0;
+	}
+	if (isArrayType(varType) || isArrayType(valType)) {
+		// multi dimensional arrays: the inner dimensions must be the same
+		if (!isArrayType(varType) || !isArrayType(valType)) {
+			return 0;
+		}
+		if (isFixedSizeArray(varType) != isFixedSizeArray(valType)) {
+			return 0;
+		}
+		if (isDynamicSizeArray(varType) != isDynamicSizeArray(valType)) {
+			return 0;
+		}
+		if (isFixedSizeArray(varType) && varType->size != valType->size) {
+			return 0;
+		}
+		return isSameElement(ctx, varType->type, valType->type);
+	}
+	if (refSize(varType) != refSize(valType)) {
+		// elements must have the same size: `int32 a[] = int16_array;`
+		return 0;
+	}
+	if (isSameType(varType, valType)) {
+		return 1;
+	}
+	ccKind varCast = castOf(varType);
+	if (varCast == CAST_obj) {
+		// array of objects referenced as array of base objects: `object a[] = strings;`
+		return isBaseType(varType, valType, varCast);
+	}
+	if (isPointerType(ctx, varType) && isIndirect(valType)) {
+		// array of references as array of pointers
+		return 1;
+	}
+	if (!isTypename(valType)) {
+		return 0;
+	}
+	ccKind valCast = castOf(valType);
+	switch (varCast) {
+		default:
+			break;
+
+		case CAST_i32:
+		case CAST_u32:
+			// integers with the same size: `uint8 a[] = chars;`
+			return valCast == CAST_i32 || valCast == CAST_u32;
+
+		case CAST_i64:
+		case CAST_u64:
+			return valCast == CAST_i64 || valCast == CAST_u64;
+
+		case CAST_bit:
+		case CAST_f32:
+		case CAST_f64:
+			return valCast == varCast;
+	}
+	return 0;
+}
+
+#define reject(__REASON) do { dbgInfo("%?s:%?u: %T := %T(%t): %s", value->file, value->line, variable, valType, value, __REASON); return CAST_any; } while (0)
+
 ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 	if (variable == NULL || value == NULL || value->type == NULL) {
 		dieif(!variable, ERR_INTERNAL_ERROR);
@@ -131,8 +292,19 @@ ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 		return CAST_any;
 	}
 
+	symn varType = variable->type;
+	if (isTypename(variable)) {
+		// canAssign(ctx, int32, 0, strict)
+		varType = variable;
+	}
+	if (varType == NULL) {
+		dieif(ctx != NULL, ERR_INTERNAL_ERROR);
+		return CAST_any;
+	}
+
+	//~ what is known about the value
 	symn valType = value->type;
-	symn valueRef = NULL;
+	symn valueRef = NULL;   // the referenced variable, function or enumeration member, if any
 	switch (value->kind) {
 		default:
 			break;
@@ -143,13 +315,6 @@ ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 			valueRef = linkOf(value, 0);
 			break;
 	}
-
-	symn varType = variable->type;
-	if (isTypename(variable)) {
-		// canAssign(ctx, int32, 0, strict)
-		varType = variable;
-	}
-
 	if (valueRef != NULL && isEnumType(valueRef) && isArrayType(varType)) {
 		// an enumeration is an array of its values: `int values[] = Enum;`
 		symn values = enumValues(valueRef);
@@ -159,220 +324,263 @@ ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 		}
 	}
 
+	// the result of an emit: `inline(...)`
+	int isEmit = ctx != NULL && valType == ctx->emit_opc;
+	// literal initializer without type: `{...}`
+	int isInit = ctx != NULL && valType == ctx->type_vid && value->kind == STMT_beg;
+	// literal value: the length of a string is known
+	int isLiteral = value->kind == TOKEN_val;
+	if (valueRef != NULL && isInline(valueRef) && valueRef->init != NULL && valueRef->init->kind == TOKEN_val) {
+		// constant: `inline name = "value";`
+		isLiteral = 1;
+	}
+	// slicing expression, the length is known at runtime only: `array[...length]`
+	int isSlice = value->kind == OPER_idx && value->op.rhso != NULL && value->op.rhso->kind == PNCT_dot3;
+
+	ccKind how = assignKind(variable);
+	ccKind varCast = castOf(variable);
+
+	//~ mutability: enabled by a flag
 	if (mode & ATTR_mut) {
 		if (valueRef != NULL && isMutable(variable) && isIndirect(variable) && !isMutable(valueRef) && isVariable(valueRef)) {
-			// disable writing to an immutable var through a mutable reference: `int a& = immutable_int;`
-			return CAST_any;
+			reject("mutable reference to an immutable variable");	// `int a& = immutable_int;`
 		}
 		if (isMutable(variable) && isVariable(variable) && isMutableRefToConst(variable, value)) {
-			// disable writing to immutable elements or members: `int a[] = immutable_array;`, `int a& = immutable.member;`
-			return CAST_any;
+			reject("mutable reference to immutable elements or members");	// `int a[] = immutable_array;`, `int a& = immutable.member;`
 		}
-		if (valueRef == NULL && isMutable(variable) && isIndirect(variable) && !isObjectType(variable->type) && !isArrayType(variable->type) && valType != ctx->type_ptr && valType != variable->type) {
-			// the assigned value is not a variable: `int a& = 3 + 5;`
-			return CAST_any;
+		if (valueRef == NULL && !isEmit && isMutable(variable) && isIndirect(variable) && !isObjectType(variable->type) && !isArrayType(variable->type) && !isPointerType(ctx, valType) && valType != variable->type) {
+			reject("mutable reference to a value which is not a variable");	// `int a& = 3 + 5;`
 		}
 		mode &= ~ATTR_mut;
 	}
 
+	//~ optionality: enabled by a flag
 	if (mode & ATTR_opt) {
-		if (valueRef != NULL && !isOptional(variable) && isIndirect(variable) && isOptionalVar(value)) {
-			// cannot assign an optional value to a non-optional variable: `int a! = null;`
-			return CAST_any;
+		if (valueRef != NULL && !isTypename(valueRef) && !isOptional(variable) && isIndirect(variable) && isOptionalVar(value)) {
+			reject("optional value assigned to a non-optional reference");	// `int a& = optional;`
 		}
 		mode &= ~ATTR_opt;
 	}
 
-	dieif(varType == NULL, ERR_INTERNAL_ERROR);
+	//~ typed: untyped pointers are rejected, enabled by a flag
+	int typed = (mode & ATTR_stat) != 0;
+	mode &= ~ATTR_stat;
 
-	ccKind varCast = castOf(variable);
-	if (mode == 0 && varType != variable && (varCast == CAST_ptr || varCast == CAST_obj)) {
-		mode = CAST_ptr;
+	// strict mode: the value is not converted; references are always strict
+	int strict = mode != 0;
+	int strictEmit = strict;
+	if (varType != variable && (varCast == CAST_ptr || varCast == CAST_obj)) {
+		strict = 1;
 	}
 
-	if (isIndirect(variable) && !isEnumType(varType) && (valType == ctx->type_ptr || valType == ctx->type_var)) {
-		// FIXME: pointers and variants can be assigned to any reference
-		return refCast(varType);
+	//~ exception: result of an emit, only the size must match (checked at code generation)
+	if (isEmit) {
+		// vec4f x = inline(f32(0), f32(1), f32(2), f32(0));
+		// Enum e = inline(int32(1));
+		// float64 x& = inline(pointer(reference));
+		if (strictEmit && !isEnumType(varType)) {
+			reject("result of emit can not be referenced");
+		}
+		return how;
 	}
 
-	// functions can be assigned only if the parameter types match
-	if (variable->type == ctx->type_fun) {
-		if (valueRef == NULL || (valueRef->type != ctx->type_fun && enumSignature(valueRef->type) == NULL)) {
-			// function can be assigned to function
-			return CAST_any;
+	//~ exception: constant pointers can be assigned to any reference; `null` is an optional constant pointer
+	// other pointers are not typed, the conversion must be explicit: `float64 x& = inline(pointer(reference));`
+	if (isPointerType(ctx, valType) && (isLiteral || !typed)) {
+		if (isEnumType(varType)) {
+			if (!isOptional(variable) || !isIndirect(variable)) {
+				reject("pointer assigned to a non-optional enumeration");	// `Enum value? = null;`
+			}
+			return CAST_ptr;
+		}
+		if (isIndirect(variable) || isUnknownSizeArray(varType) || isFunctionRef(ctx, variable) || castOf(varType) == CAST_obj) {
+			return how;
+		}
+		if (isDynamicSizeArray(varType) && isLiteral) {
+			// the length of the slice is known only for constants: `int a[] = null;`
+			return how;
+		}
+		if (!strict && isTypename(variable) && castOf(varType) == CAST_val) {
+			// only the type of the variable is known, it might be a reference to a record: `record.reference = null;`
+			return how;
+		}
+	}
+
+	//~ exception: variants are not typed, can be assigned to any reference
+	if ((isIndirect(variable) || isUnknownSizeArray(varType)) && !isEnumType(varType) && isVariantType(ctx, valType)) {
+		// FIXME: the type of the referenced value is not checked: `float64 x& = variant_of_int;`
+		return how;
+	}
+
+	//~ functions: the signature must be the same
+	if (isFunctionRef(ctx, variable)) {
+		if (valueRef == NULL || (!isFunctionRef(ctx, valueRef) && enumSignature(valueRef->type) == NULL)) {
+			reject("function expected");
+		}
+		if (valType != varType && enumSignature(valueRef->type) == NULL) {
+			reject("function expected");
 		}
 
+		// the first parameter is the result
 		symn arg1 = variable->params;
 		symn arg2 = valueRef->params;
-		struct astNode temp = {0};
-
-		temp.kind = TOKEN_var;
-		temp.type = varType;
-		temp.id.link = variable;
-
 		while (arg1 != NULL && arg2 != NULL) {
-			temp.type = arg2->type;
-			temp.file = value->file;
-			temp.line = value->line;
-			temp.id.link = arg2;
-
 			if (isIndirect(arg1) != isIndirect(arg2)) {
-				dbgInfo("%T ~ %T", arg1, arg2);
-				break;
+				reject("parameter passed differently: by value or by reference");
 			}
-			// todo: isMutable, isOptional, isIndirect should be handled by canAssign
 			if (isOptional(arg1) && !isOptional(arg2)) {
-				// cannot assign an optional value to a non-optional variable: `int a! = null;`
-				dbgInfo("%T ~ %T", arg1, arg2);
-				break;
+				reject("optional parameter is not optional");
 			}
-			if (!canAssign(ctx, arg1, &temp, ATTR_mut | /*ATTR_opt |*/ CAST_ptr)) {
-				dbgInfo("%T ~ %T", arg1, arg2);
-				break;
+			struct astNode arg = {0};
+			arg.kind = TOKEN_var;
+			arg.type = arg2->type;
+			arg.file = value->file;
+			arg.line = value->line;
+			arg.id.link = arg2;
+			arg.id.name = ".generated token";
+			if (!canAssign(ctx, arg1, &arg, ATTR_mut | CAST_ptr)) {
+				reject("parameter type is different");
 			}
-
 			arg1 = arg1->next;
 			arg2 = arg2->next;
 		}
-
 		if (arg1 != NULL || arg2 != NULL) {
-			dbgInfo("%T ~ %T", arg1, arg2);
-			return CAST_any;
+			reject("number of parameters is different");
 		}
-
-		if (enumSignature(valueRef->type) != NULL) {
-			// value of a function enumeration: `float64 ease(float64 t) = Easing.quad;`
-			return CAST_ptr;
-		}
-
-		// function is by ref
-		mode = CAST_ptr;
+		// function is assigned by reference
+		return CAST_ptr;
 	}
 
-	// assigning a value to an object or base type
-	if (castOf(varType) == CAST_obj) {
-		if (isEnumType(valType) && isObjectType(valType->type)) {
-			// value of an object enumeration assigned to one of its base types: `object obj = Enum.value;`
-			valType = valType->type;
-		}
-		for (symn sym = valType; sym != NULL; sym = sym->type) {
-			if (sym == varType) {
-				return varCast;
-			}
-			// TODO: there should be a check if object is in the type hierarchy
-			if ((varCast != CAST_ptr && varCast != CAST_obj) || (castOf(sym) != CAST_ptr && castOf(sym) != CAST_obj)) {
-				// check base type only if it is a reference type
-				break;
-			}
-			if (isArrayType(sym)) {
-				break;
-			}
-			if (isFunction(sym)) {
-				break;
-			}
-			if (sym == ctx->type_rec) {
-				// typename is the last type in the chain
-				break;
-			}
-		}
-	}
-
-	// Assign enum
-	if (castOf(varType) == CAST_enm) {
-		if (valType == ctx->emit_opc) {
-			// explicit conversion with the result of an inline expression: `Enum e = inline(int32(1));`
-			return refCast(varType);
-		}
-		if (valueRef == ctx->null_ref && isOptional(variable) && isIndirect(variable)) {
-			// optional enumeration variable: `Enum value? = null;`
-			return CAST_ptr;
-		}
+	//~ enumerations: only values of the enumeration
+	if (isEnumType(varType)) {
+		// Enum eVal = Enum.value;
+		// Enum eVar = eVal;
 		if (valueRef != NULL) {
-			// Enum eVal = Enum.value;
-			// Enum eVar = eVal;
 			if (varType != valueRef->type && varType != valueRef->owner) {
-				return CAST_any;
+				reject("not a value of the enumeration");
 			}
-			// value type might be the base type of the enum.
 			if (varType == valueRef->type) {
+				// value type might be the base type of the enum.
 				valType = valueRef->type;
 			}
 		}
-		mode = CAST_enm;
+		if (varType != valType) {
+			reject("not a value of the enumeration");
+		}
+		return how;
 	}
 
-	// Assign array
-	if (castOf(varType) == CAST_arr) {
-		if (valueRef == ctx->null_ref) {
-			// todo: do not allow assigning null to array
-			return castOf(varType);
+	//~ exception: literal initializer, the members are checked when it is expanded
+	if (isInit) {
+		// Complex x = {re: 2, im: 0};
+		if (strict) {
+			reject("literal initializer can not be referenced");
 		}
-		struct astNode temp = {0};
-		temp.kind = TOKEN_var;
-		temp.type = valType->type;
-		temp.id.link = NULL;
-		temp.id.name = ".generated token";
+		return how;
+	}
 
-		//~ check if subtypes are assignable
-		if (canAssign(ctx, varType->type, &temp, mode)) {
-			// assign to dynamic array
-			if (varType->init == NULL) {
-				return CAST_arr;
+	//~ dictionaries: the type of the values and keys must match
+	if (isDictType(varType)) {
+		symn values = dictValueType(varType);
+		symn keys = dictKeyType(varType);
+		if (valueRef != NULL && isEnumType(valueRef)) {
+			// an enumeration is a dictionary of its values: `int values[string] = Enum;`
+			symn table = enumValues(valueRef);
+			if (table == NULL || enumNames(valueRef) == NULL) {
+				reject("enumeration without values");
 			}
-			if (varType->size == valType->size) {
-				// TODO: return <?>
-				return KIND_var;
+			if (!isStringType(keys)) {
+				reject("the keys of an enumeration are strings");	// `int a[int] = Enum;`
+			}
+			if (!isSameElement(ctx, values, table->type->type)) {
+				reject("type of the values is not the base type of the enumeration");
+			}
+			return how;
+		}
+		if (!isDictType(valType)) {
+			reject("dictionary expected");	// `int a[string] = 3;`
+		}
+		if (!isSameElement(ctx, values, dictValueType(valType))) {
+			reject("type of the dictionary values is different");
+		}
+		if (!isSameElement(ctx, keys, dictKeyType(valType))) {
+			reject("type of the dictionary keys is different");
+		}
+		return how;
+	}
+	if (isDictType(valType) && isDynamicSizeArray(varType) && isSameElement(ctx, varType->type, dictValueType(valType))) {
+		// a dictionary is a slice of its values: `int values[] = dictionary;`
+		return how;
+	}
+
+	//~ arrays: the type of the elements and the length must match
+	if (isArrayType(varType)) {
+		if (!isArrayType(valType) || !isSameElement(ctx, varType->type, valType->type)) {
+			if (!strict && (variable->kind & ARGS_varg) != 0 && varType->type != NULL) {
+				// one of the variable arguments: `void print(variant values...)`
+				if (!canAssign(ctx, varType->type, value, mode)) {
+					reject("invalid variable argument");
+				}
+				return how;
+			}
+			if (!isArrayType(valType)) {
+				reject("array expected");	// `int a[] = 3;`
+			}
+			reject("type of the array elements is different");	// `int32 a[] = float32_array;`
+		}
+		if (isFixedSizeArray(varType) && isUnknownSizeArray(valType) && isIndirect(variable) && !isSlice) {
+			// unchecked: pointer to the elements passed by reference: `void fill(int values[4]); fill(pointer_array);`
+		}
+		else if (isFixedSizeArray(varType)) {
+			if (!isFixedSizeArray(valType) || isSlice) {
+				reject("length of the array is not known at compile time");	// `int a[4] = slice;`
+			}
+			if (varType->size != valType->size) {
+				reject("length of the arrays is different");	// `int a[4] = int_array_3;`
 			}
 		}
+		else if (isDynamicSizeArray(varType)) {
+			if (isUnknownSizeArray(valType) && !isLiteral && !isSlice) {
+				reject("length of the array is not known");	// `int a[] = pointer_array;`
+			}
+		}
+		return how;
+	}
 
-		if (mode == 0) {
-			return canAssign(ctx, variable->type, value, mode);
+	//~ pointers and variants: any variable can be referenced
+	if (isPointerType(ctx, varType) || isVariantType(ctx, varType)) {
+		// pointer x = value;
+		// variant x = value;
+		if (valueRef != NULL || ctx == NULL) {
+			// at runtime every value is referenced
+			return how;
 		}
 	}
 
-	if (mode == 0 && valType == ctx->emit_opc) {
-		// can assign with result of inline expression, only if is the same size (checked at code generation)
-		// vec4f x = inline(f32(0), f32(1), f32(2), f32(0));
-		return refCast(varType);
-	}
-
-	if (mode == 0 && valType == ctx->type_vid && value->kind == STMT_beg) {
-		// can assign with initializer: `Complex x = {re: 2, im: 0};`
-		return refCast(varType);
-	}
-
-	if (valueRef != NULL && (varType == ctx->type_ptr || varType == ctx->type_var)) {
-		// assigning a variable to a pointer or variant:
-		// pointer x = value
-		// variant x = value
-		return refCast(varType);
-	}
-
-	if (varType == valType) {
-		return refCast(varType);
-	}
-
-	if (isEnumType(valType) && valType->type == varType) {
-		// value of an enumeration assigned to its base type: `Info info = Enum.value;`
-		return refCast(varType);
-	}
-
-	// one of the types is a static extension over a base type
-	if (valType->size == varType->size) {
-		symn valBase = staticBaseType(valType);
-		symn varBase = staticBaseType(varType);
-		if (valBase != NULL && valBase == varBase) {
-			return refCast(valBase);
+	//~ objects: the type of the value must extend the type of the variable
+	if (castOf(varType) == CAST_obj) {
+		symn objType = valType;
+		if (isEnumType(objType) && isObjectType(objType->type)) {
+			// value of an object enumeration assigned to one of its base types: `object obj = Enum.value;`
+			objType = objType->type;
+		}
+		if (isBaseType(varType, objType, varCast)) {
+			return how;
 		}
 	}
 
-	if (mode == 0 && (varType = promote(ctx, varType, valType)) != NULL) {
+	//~ other types: must be the same, or promoted when it is allowed
+	if (isSameType(varType, valType)) {
+		return how;
+	}
+	if (strict) {
+		reject("type of the value is different");
+	}
+	if (promote(ctx, varType, valType) == NULL) {
 		// TODO: remove promotion, check implicit casts: `inline float32?(int32 value) = ...`
-		return refCast(varType);
+		reject("value can not be converted");
 	}
-
-	dbgInfo("%?s:%?u: %T := %T(%t)", value->file, value->line, variable, valType, value);
-	return CAST_any;
+	return how;
 }
 
 /// Check if one side is `null`, the other one an optional reference to a value: `int32 value? = ...; value != null`
@@ -420,7 +628,11 @@ astn enumLookupRequired(ccContext ctx, astn ast) {
 					ast = ast->op.rhso;
 					break;
 				}
-				if (ctx->libc_enm == NULL || linkOf(ast->op.lhso, 0) != ctx->libc_enm) {
+				if (ast->op.lhso->kind != TOKEN_var || ast->op.lhso->id.link == NULL) {
+					return NULL;
+				}
+				symn lookup = ast->op.lhso->id.link;
+				if (lookup != ctx->libc_enm && lookup != ctx->libc_map && lookup != ctx->libc_map_int) {
 					return NULL;
 				}
 				// the last argument
@@ -429,6 +641,46 @@ astn enumLookupRequired(ccContext ctx, astn ast) {
 		}
 	}
 	return NULL;
+}
+
+int optionalLookup(ccContext ctx, astn value) {
+	astn required = enumLookupRequired(ctx, value);
+	if (required != NULL) {
+		// optional target receives null if the name is not found: `Enum value? = Enum[name];`
+		required->cInt = 0;
+		return 0;
+	}
+	while (value != NULL && value->kind == OPER_fnc && value->op.lhso == NULL) {
+		// parenthesised expression or cast
+		value = value->op.rhso;
+	}
+	if (value == NULL || value->kind != OPER_fnc) {
+		return 0;
+	}
+	astn ref = value->op.lhso;
+	while (ref != NULL && ref->kind == OPER_dot) {
+		ref = ref->op.rhso;
+	}
+	if (ref == NULL || ref->kind != TOKEN_var || ref->id.link == NULL) {
+		return 0;
+	}
+	if (ref->id.link == ctx->libc_obj_as_opt || ref->id.link == ctx->libc_var_as_opt) {
+		return 1;
+	}
+	// optional target receives null if the cast fails: `Layout layout? = view.as(Layout);`
+	symn optional = NULL;
+	if (ref->id.link == ctx->libc_obj_as) {
+		optional = ctx->libc_obj_as_opt;
+	}
+	else if (ref->id.link == ctx->libc_var_as) {
+		optional = ctx->libc_var_as_opt;
+	}
+	if (optional != NULL) {
+		ref->id.link = optional;
+		addUsage(optional, ref);
+		return 1;
+	}
+	return 0;
 }
 
 /** Look up the value of an enumeration by name.
@@ -506,6 +758,86 @@ static symn typeCheckEnumName(ccContext ctx, symn loc, astn ast, symn enm, int r
 	}
 	ast->type = enm;
 	return enm;
+}
+
+/** Look up the value of a dictionary by key: `dictionary[key]`.
+ * the key is searched at runtime, aborting with index out of bounds if not found,
+ *   an optional target receives null instead: `int value? = dictionary[key];`.
+ * the result is the element itself, it can be assigned: `((Value[*])(.dictLookup(dictionary, type, key, required)))[0]`
+ */
+static symn typeCheckDictKey(ccContext ctx, astn ast, symn dict, int raise) {
+	astn key = ast->op.rhso;
+	symn valueType = dictValueType(dict);
+	symn keyType = dictKeyType(dict);
+	if (valueType == NULL || keyType == NULL || key == NULL || key->kind == PNCT_dot3) {
+		if (raise) {
+			error(ctx->rt, ast->file, ast->line, ERR_INVALID_TYPE, ast);
+		}
+		return NULL;
+	}
+
+	symn lookup = NULL;
+	if (isStringType(keyType)) {
+		// the length of the key must be known: literal, slice or fixed size array
+		symn type = key->type;
+		int isChars = isArrayType(type) && type->type == ctx->type_chr;
+		if (isChars && (key->kind == TOKEN_val || isDynamicSizeArray(type) || isFixedSizeArray(type))) {
+			lookup = ctx->libc_map;
+		}
+	}
+	else {
+		symn type = key->type;
+		if (isEnumType(keyType)) {
+			// only the values of the enumeration
+			if (!canAssign(ctx, keyType, key, 0)) {
+				type = NULL;
+			}
+		}
+		else if (type != NULL && isEnumType(type)) {
+			type = type->type;
+		}
+		switch (type != NULL && isTypename(type) ? castOf(type) : CAST_any) {
+			default:
+				break;
+
+			case CAST_bit:
+			case CAST_i32:
+			case CAST_u32:
+			case CAST_i64:
+			case CAST_u64:
+				lookup = ctx->libc_map_int;
+				key = castTo(ctx, key, ctx->type_i64);
+				break;
+		}
+	}
+	if (lookup == NULL) {
+		if (raise) {
+			error(ctx->rt, key->file, key->line, ERR_INVALID_DICT_INDEX, key, keyType);
+		}
+		return NULL;
+	}
+
+	astn type = lnkNode(ctx, dict);
+	astn required = intNode(ctx, 1);
+	type->type = ctx->type_rec;
+	required->type = ctx->type_bol;
+	astn args = argNode(ctx, argNode(ctx, argNode(ctx, ast->op.lhso, type), key), required);
+	astn call = opNode(ctx, ctx->type_ptr, OPER_fnc, lnkNode(ctx, lookup), args);
+	type->file = required->file = call->file = ast->file;
+	type->line = required->line = call->line = ast->line;
+
+	// the result is a reference to the element of the values: `value[*]`
+	symn reference = newSymn(ctx, ATTR_stat | KIND_typ | CAST_arr);
+	reference->offs = vmOffset(ctx->rt, reference);
+	reference->size = ctx->type_ptr->size;
+	reference->type = valueType;
+
+	ast->op.lhso = castTo(ctx, call, reference);
+	ast->op.rhso = intNode(ctx, 0);
+	ast->op.rhso->file = ast->file;
+	ast->op.rhso->line = ast->line;
+	ast->type = valueType;
+	return valueType;
 }
 
 static symn typeCheckRef(ccContext ctx, symn loc, astn ref, astn args, ccKind filter, int raise) {
@@ -659,6 +991,17 @@ static symn typeCheckRef(ccContext ctx, symn loc, astn ref, astn args, ccKind fi
 
 	if (args != NULL) {
 		if (isInvokable(sym)) {
+			if (sym == ctx->libc_obj_as || sym == ctx->libc_var_as || sym == ctx->libc_obj_as_opt || sym == ctx->libc_var_as_opt) {
+				// resulting type is the type given as the last argument: `Layout layout = view.as(Layout);`
+				// TODO: replace with static parameters: `T as(object this, static typename T)`
+				astn type = args->kind == OPER_com ? args->op.rhso : NULL;
+				symn result = type != NULL && isTypeExpr(type) ? linkOf(type, 1) : NULL;
+				if (result != NULL && isTypename(result) && result != ctx->type_fun) {
+					return result;
+				}
+				// the type is known only at runtime: `pointer value = view.as(type);`
+				// or the signature of the function is not known: `void callback() = data.as(function);`
+			}
 			// resulting type is the type of result parameter
 			return sym->params->type;
 		}
@@ -909,6 +1252,11 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 				return NULL;
 			}
 
+			if (isDictType(lType) && !isTypeExpr(ast->op.lhso)) {
+				// value of the dictionary: `dictionary[key]`
+				return typeCheckDictKey(ctx, ast, lType, raise);
+			}
+
 			// an enumeration is an array of its values: `Enum[i]`, `Enum[start ... end]`
 			symn enm = isTypeExpr(ast->op.lhso) ? linkOf(ast->op.lhso, 1) : NULL;
 			if (enm != NULL && isEnumType(enm) && isArrayType(rType) && rType->type == ctx->type_chr) {
@@ -1156,6 +1504,23 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 				return NULL;
 			}
 
+			if (ast->kind == OPER_ceq || ast->kind == OPER_cne) {
+				// compared with null, a failing lookup results null: `view.as(Layout) != null`
+				int isCast = 0;
+				if (linkOf(ast->op.rhso, 0) == ctx->null_ref) {
+					isCast = optionalLookup(ctx, ast->op.lhso);
+				}
+				else if (linkOf(ast->op.lhso, 0) == ctx->null_ref) {
+					isCast = optionalLookup(ctx, ast->op.rhso);
+				}
+				if (isCast) {
+					// the result of the cast is a reference, compared as a pointer
+					ast->op.lhso = castTo(ctx, ast->op.lhso, ctx->type_ptr);
+					ast->op.rhso = castTo(ctx, ast->op.rhso, ctx->type_ptr);
+					ast->type = ctx->type_bol;
+					return ast->type;
+				}
+			}
 			if ((ast->kind == OPER_ceq || ast->kind == OPER_cne) && isOptionalValueNull(ctx, ast->op.lhso, ast->op.rhso)) {
 				// optional reference to a value compared with null: `value? != null`
 				ast->op.lhso = castTo(ctx, ast->op.lhso, ctx->type_ptr);
@@ -1250,6 +1615,10 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 				error(ctx->rt, ast->file, ast->line, ERR_INVALID_VALUE_ASSIGN, lType, ast);
 				return NULL;
 			}
+			if (!canAssign(ctx, lType, ast->op.rhso, ATTR_stat)) {
+				// reference = pointer;
+				raise(ctx->rt, raiseWInit, ast->file, ast->line, WARN_UNTYPED_POINTER, ast->op.rhso, lType);
+			}
 			// the type of an enum variable is replaced with its base type, check against the variable
 			symn lVar = linkOf(ast->op.lhso, 0);
 			if (lVar != NULL && lVar->type != NULL && isEnumType(lVar->type) && !canAssign(ctx, lVar, ast->op.rhso, 0)) {
@@ -1264,12 +1633,9 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 				// mutable reference to an immutable value: `{ member: immutable_int }`, `slice = immutable_array;`
 				error(ctx->rt, ast->file, ast->line, ERR_INVALID_MUTABLE_REF, ast->op.rhso);
 			}
-			if (lVar != NULL && isOptional(lVar)) {
+			if (lVar != NULL && isOptional(lVar) && !isArrayType(lType)) {
 				// optional target receives null if the name is not found: `{ value: Enum[name] }`
-				astn required = enumLookupRequired(ctx, ast->op.rhso);
-				if (required != NULL) {
-					required->cInt = 0;
-				}
+				optionalLookup(ctx, ast->op.rhso);
 			}
 
 			ast->op.rhso = castTo(ctx, ast->op.rhso, lType);

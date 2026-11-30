@@ -45,7 +45,7 @@ expression
     ;
 
 typename: 'struct' '(' expression ')' | expression;
-variable: typename Identifier ('&' | '?' | '!' | '&?')? ('[' ('*' | expression)? ']')*;
+variable: typename Identifier ('&' | '?' | '!' | '&?')? ('[' ('*' | typename | expression)? ']')*;
 function: typename Identifier '!'? '(' parameterList? ')';
 property: ((Literal | Identifier) ':')? initializer;
 initializer: typename? '{' spread? propertyList? '}' | expression;

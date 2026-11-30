@@ -1,0 +1,137 @@
+/** ## Dictionaries
+A dictionary maps keys of one type to values of another type: `ValueType name[KeyType] = {key: value, ...};`.
+- The type of the keys can be `string`, an integer type (including `char` and `bool`), or an enumeration of integers.
+- The keys are fixed by the initializer: values can be read and changed, but keys can not be added or removed.
+- The keys and the values are stored in two tables, in the order of the declaration.
+- A dictionary is a value containing the references to these tables: assigning it, or passing it
+  as an argument does not copy the keys and the values.
+- Declaring a dictionary of fixed size arrays, or an array of dictionaries is not supported.
+
+### Dictionary literals
+The initializer of a dictionary is written the same way as the values of an [enumeration](#enumerations).
+- A key of a `string` dictionary is an identifier or a string literal: `{pi: 3.14, "e": 2.71}`.
+- A key of any other dictionary is a literal, or the name of a constant: `{404: "not found"}`.
+- A value can be given explicitly with `key: value`; the value can be any expression, or the literal of a record.
+- A value without an initializer is numbered automatically, only if the keys are strings and the values are integers:
+  the first value is 0, every other value is the previous integer value plus one.
+- Each key can be used only once, `{}` is an empty dictionary.
+- The literal can initialize only a variable, not the member of a record.
+
+### Dictionary lookup
+The values of a dictionary are looked up by key: `dictionary[key]`.
+- The keys are compared one by one, in the order of the declaration; strings are compared with their length.
+- An unknown key aborts the execution with an array index out of bounds error: `int value = dictionary[key];`.
+- An optional target receives `null` instead of aborting: `int value? = dictionary[key];`,
+  to check if the key exists use a declaration in the condition: `if (int value? = dictionary[key]) { ... }`.
+- The value can be changed if the dictionary is mutable: `dictionary[key] = value;`.
+- `dictionary.length` is the count of the values.
+- `ValueType values[] = dictionary;` is a slice with all the values.
+
+### Enumeration as a dictionary
+A named enumeration can be assigned to a dictionary with `string` keys and values of the base type of the enumeration:
+`Base values[string] = Enum;`.
+- The names of the values are the keys, nothing is copied.
+- The values of an enumeration are stored in read only memory: modifying one through the dictionary
+  aborts the execution with an invalid memory access error.
+*/
+
+/// **Example**
+inline "*example:tail";
+
+// dictionaries: values looked up by key
+
+float64 declDictConstants[string] = {
+	pi: 3.1415,          // an identifier used as key is the same as the string: "pi"
+	"e": 2.7182,
+	"golden ratio": 1.618,
+};
+assertEq(3, declDictConstants.length);
+assert(declDictConstants["pi"] == 3.1415);
+assert(declDictConstants["e"] == 2.7182);
+assert(declDictConstants["golden ratio"] == 1.618);
+
+// values can be changed, keys can not be added
+declDictConstants["pi"] = 3.14;
+assert(declDictConstants["pi"] == 3.14);
+// float64 declDictMissing = declDictConstants["tau"];   // runtime error: array index out of bounds
+
+// an optional target receives null if the key is not found
+char declDictKey[] = "e";
+int32 declDictFound = 0;
+if (float64 declDictValue? = declDictConstants[declDictKey]) {
+	assert(declDictValue == 2.7182);
+	declDictFound += 1;
+}
+if (float64 declDictValue? = declDictConstants["tau"]) {
+	declDictFound += 10;
+}
+assertEq(1, declDictFound);
+
+// a dictionary is a slice of its values, in the order of the declaration
+float64 declDictValues[] = declDictConstants;
+assertEq(3, declDictValues.length);
+assert(declDictValues[1] == 2.7182);
+
+// integer values of string keys are numbered like the values of an enumeration
+int32 declDictDays[string] = { mon, tue, wed: 10, thu };
+assertEq(0, declDictDays["mon"]);
+assertEq(1, declDictDays["tue"]);
+assertEq(10, declDictDays["wed"]);
+assertEq(11, declDictDays["thu"]);
+
+// integer keys: a sparse array
+string declDictStatus[int32] = {
+	200: "ok",
+	404: "not found",
+};
+int32 declDictCode = 404;
+string declDictMessage = declDictStatus[declDictCode];
+assertEq(9, declDictMessage.length);
+assert(declDictMessage[0] == 'n');
+
+// the values can be records, initialized with literals
+struct DeclDictPoint {
+	int32 x;
+	int32 y;
+}
+DeclDictPoint declDictPoints[string] = {
+	origin: { x: 0, y: 0 },
+	unit: { x: 1, y: 1 },
+};
+assertEq(1, declDictPoints["unit"].y);
+declDictPoints["origin"].x = 5;
+assertEq(5, declDictPoints["origin"].x);
+
+// assigning or passing a dictionary does not copy the keys and values
+int32 declDictSum(int32 values[string]) {
+	return values["mon"] + values["thu"];
+}
+int32 declDictAlias[string] = declDictDays;
+declDictAlias["mon"] = 4;
+assertEq(4, declDictDays["mon"]);
+assertEq(15, declDictSum(declDictDays));
+
+// an empty dictionary
+int32 declDictEmpty[string] = {};
+assertEq(0, declDictEmpty.length);
+
+// an immutable dictionary with constant values is initialized by the compiler
+static int32 declDictPrimes![string] = { two: 2, three: 3, five: 5 };
+assertEq(5, declDictPrimes["five"]);
+// declDictPrimes["five"] = 6;              // error: constants can not be assigned
+
+// an enumeration is a dictionary of its values, the keys are the names of the values
+enum DeclDictColor: int32 {
+	Red: 0xff0000,
+	Green: 0x00ff00,
+	Blue: 0x0000ff,
+}
+int32 declDictColors[string] = DeclDictColor;
+assertEq(3, declDictColors.length);
+assertEq(0x00ff00, declDictColors["Green"]);
+if (int32 declDictPink? = declDictColors["Pink"]) {
+	assert(false);
+}
+// declDictColors["Red"] = 0;               // runtime error: invalid memory access
+// int64 declDictWide[string] = DeclDictColor;   // error: the values must have the base type of the enumeration
+// int32 declDictIndex[int32] = DeclDictColor;   // error: the keys must be strings

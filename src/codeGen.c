@@ -419,6 +419,19 @@ static ccKind genLoop(ccContext ctx, astn ast) {
 }
 
 /// Generate byte-code for variable declaration with initialization.
+/// Level of the invalid initialization: optional value assigned to a non-optional reference is an error if enabled.
+static raiseLevel initRaiseLevel(ccContext ctx, symn variable, astn value) {
+	if (variable->name != NULL && strcmp(variable->name, tag_name_result) == 0) {
+		// TODO: the result of a function can not be declared optional: `return this.optional;`
+		return raiseWInit;
+	}
+	if (ctx->errOptionalAssign && canAssign(ctx, variable, value, ATTR_mut)) {
+		// only the optional check is failing: `int a& = null;`
+		return raiseError;
+	}
+	return raiseWInit;
+}
+
 static ccKind genDeclaration(ccContext ctx, symn variable, ccKind get) {
 	if (!isVariable(variable)) {
 		// function, struct, alias or enum declaration.
@@ -477,7 +490,7 @@ static ccKind genDeclaration(ccContext ctx, symn variable, ccKind get) {
 		}
 		if (varInit != NULL) {
 			if (!canAssign(ctx, variable, varInit, ATTR_mut | ATTR_opt)) {
-				raise(ctx->rt, raiseWInit, varInit->file, varInit->line, ERR_INVALID_INITIALIZER, varInit);
+				raise(ctx->rt, initRaiseLevel(ctx, variable, varInit), varInit->file, varInit->line, ERR_INVALID_INITIALIZER, varInit);
 			}
 			if (!(varCast = genAst(ctx, varInit, varCast))) {
 				dbgTraceAst(varInit);
@@ -495,7 +508,7 @@ static ccKind genDeclaration(ccContext ctx, symn variable, ccKind get) {
 		// global variable or function argument
 		if (varInit != NULL) {
 			if (!canAssign(ctx, variable, varInit, ATTR_mut | ATTR_opt)) {
-				raise(ctx->rt, raiseWInit, varInit->file, varInit->line, ERR_INVALID_INITIALIZER, varInit);
+				raise(ctx->rt, initRaiseLevel(ctx, variable, varInit), varInit->file, varInit->line, ERR_INVALID_INITIALIZER, varInit);
 			}
 			if (varCast != genAst(ctx, varInit, varCast)) {
 				dbgTraceAst(varInit);
@@ -568,6 +581,17 @@ static ccKind genIndirection(ccContext ctx, symn variable, ccKind get, int isInd
 			break;
 	}
 
+	if (get == CAST_arr && isVariable(variable) && isDictType(type)) {
+		// a dictionary is a slice of its values: the first two members are the reference and the length
+		if (cast == CAST_ptr && !emitInt(rt, opc_ldi, vm_ref_size)) {
+			return CAST_any;
+		}
+		if (!emitInt(rt, opc_ldi, 2 * vm_ref_size)) {
+			return CAST_any;
+		}
+		return CAST_arr;
+	}
+
 	if (get == CAST_ptr || get == CAST_obj || get == CAST_arr || get == CAST_var) {
 		if (cast == get) {
 			// make a copy of a reference, variant or slice
@@ -618,7 +642,15 @@ static ccKind genIndirection(ccContext ctx, symn variable, ccKind get, int isInd
 				}
 				break;
 		}
-	} else {
+	}
+	else if (isFixedSizeArray(type)) {
+		// load the elements of the array, to be copied by value: `int a[3] = b;`
+		if (!emitInt(rt, opc_ldi, type->size)) {
+			return CAST_any;
+		}
+		return CAST_val;
+	}
+	else {
 		if (!emitInt(rt, opc_ldi, refSize(type))) {
 			return CAST_any;
 		}
@@ -630,7 +662,7 @@ static ccKind genPreVarLen(ccContext ctx, astn ast, symn type, ccKind get, ccKin
 	rtContext rt = ctx->rt;
 
 	// array: push length of variable first or copy.
-	if (get == CAST_arr && got != CAST_arr) {
+	if (get == CAST_arr && got != CAST_arr && !isDictType(type)) {
 		symn length = type->fields;
 		if (length == NULL || !isStatic(length)) {
 			error(rt, ast->file, ast->line, ERR_EMIT_LENGTH, NULL);
@@ -801,6 +833,30 @@ static ccKind genVariable(ccContext ctx, symn variable, ccKind get, astn ast) {
 				if (values != NULL) {
 					return genVariable(ctx, values, get, ast);
 				}
+			}
+			if (get == CAST_val && isEnumType(variable) && enumNames(variable) != NULL) {
+				// an enumeration is a dictionary of its values: `int values[string] = Enum;`
+				// layout: {values, length, keys}, the first member is on the top of the stack
+				symn values = enumValues(variable);
+				symn names = enumNames(variable);
+				symn length = values != NULL ? values->type->fields : NULL;
+				if (length == NULL || !isStatic(length)) {
+					error(rt, ast->file, ast->line, ERR_EMIT_LENGTH, NULL);
+					return CAST_any;
+				}
+				if (names->offs == 0 || values->offs == 0) {
+					error(rt, ast->file, ast->line, ERR_EMIT_VARIABLE, variable);
+				}
+				if (!emitVarOffs(rt, names)) {
+					return CAST_any;
+				}
+				if (!genVariable(ctx, length, refCast(length), ast)) {
+					return CAST_any;
+				}
+				if (!emitVarOffs(rt, values)) {
+					return CAST_any;
+				}
+				return CAST_val;
 			}
 			// typename is by reference
 			got = CAST_ptr;
@@ -2438,6 +2494,17 @@ static ccKind genAst(ccContext ctx, astn ast, ccKind get) {
 				dbgTraceAst(ast);
 				return CAST_any;
 			}
+			if (got == CAST_ptr && get != CAST_ptr && get != CAST_obj && get != CAST_vid && ast->type != NULL && isTypename(ast->type)) {
+				ccKind cast = refCast(ast->type);
+				if (cast != CAST_ptr && cast != CAST_obj && cast != CAST_arr && cast != CAST_var && cast != CAST_vid) {
+					// the call returns a reference to the value: `mat4f value = variant.as(data, mat4f);`
+					if (!emitInt(rt, opc_ldi, ast->type->size)) {
+						dbgTraceAst(ast);
+						return CAST_any;
+					}
+					got = cast;
+				}
+			}
 			break;
 
 		case OPER_idx:      // '[]'
@@ -2598,6 +2665,12 @@ static ccKind genAst(ccContext ctx, astn ast, ccKind get) {
 		case ASGN_set: {	// '='
 			ccKind cast = refCast(ast->op.lhso->type);
 			size_t size = refSize(ast->op.lhso->type);
+			if (isFixedSizeArray(ast->op.lhso->type)) {
+				// the elements of the array are copied by value: `a = b;`
+				size = ast->op.lhso->type->size;
+				cast = CAST_val;
+				got = CAST_val;
+			}
 			dieif(size == 0, ERR_INTERNAL_ERROR);
 
 			symn var = linkOf(ast->op.lhso, 0);
@@ -2611,7 +2684,7 @@ static ccKind genAst(ccContext ctx, astn ast, ccKind get) {
 
 			if (var != NULL && isVariable(var) && !isStatic(var)) {
 				if (!canAssign(ctx, var, ast->op.rhso, ATTR_mut | ATTR_opt)) {
-					raise(ctx->rt, raiseWInit, ast->file, ast->line, ERR_INVALID_INITIALIZER, ast);
+					raise(ctx->rt, initRaiseLevel(ctx, var, ast->op.rhso), ast->file, ast->line, ERR_INVALID_INITIALIZER, ast);
 				}
 				else if (ast->kind != INIT_set && !isMutable(var)) {
 					raise(ctx->rt, raiseWInit, ast->file, ast->line, ERR_INVALID_CONST_ASSIGN, ast);

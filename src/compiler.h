@@ -27,6 +27,12 @@ extern const char *const tag_name_type;
 extern const char *const tag_name_temp;
 extern const char *const tag_name_result;
 extern const char *const tag_enum_values;     // ".values": static array with the values of an enumeration
+extern const char *const tag_enum_names;      // ".names": static array with the names of the values of an enumeration
+extern const char *const type_name_map;       // ".dict": name of the dictionary types: `Value name[Key]`
+extern const char *const tag_dict_values;     // ".dict.values": reference to the values of a dictionary
+extern const char *const tag_dict_keys;       // ".dict.keys": reference to the keys of a dictionary
+extern const char *const tag_dict_lookup;     // ".dictLookup": lookup the value of a dictionary by a string key
+extern const char *const tag_dict_lookup_int; // ".dictLookupInt": lookup the value of a dictionary by an integer key
 
 extern const char *const sys_try_exec;
 
@@ -88,6 +94,7 @@ struct ccContextRec {
 	unsigned genStaticGlobals: 1;   // generate global variables as static variables
 	unsigned errPrivateAccess: 1;   // raise error accessing private data
 	unsigned errUninitialized: 1;   // raise error for uninitialized variables
+	unsigned errOptionalAssign: 1;  // raise error assigning optional value to non-optional reference
 	astn scopeStack[maxTokenCount]; // scope stack used by enter leave
 
 	// Lexer
@@ -122,6 +129,7 @@ struct ccContextRec {
 	symn type_fun;        // function
 	symn type_obj;        // object
 	symn type_str;        // c-string
+	symn type_string;     // string: slice of characters `char[]`
 
 	symn type_int;        // integer: 32-bit/64-bit signed
 
@@ -138,6 +146,12 @@ struct ccContextRec {
 	symn libc_new;        // object.create(typename type);
 	symn libc_enm;        // .enumLookup(typename type, char name[], bool required);
 	symn libc_ini;        // object.init(typename type, pointer memory);
+	symn libc_map;        // .dictLookup(pointer dict, typename type, char key[], bool required);
+	symn libc_map_int;    // .dictLookupInt(pointer dict, typename type, int64 key, bool required);
+	symn libc_obj_as;     // object.as(this, type): the result is typed by the `type` argument
+	symn libc_var_as;     // variant.as(var, type): the result is typed by the `type` argument
+	symn libc_obj_as_opt; // object.asOptional(this, type): null if the object is not an instance of the type, used for optional targets
+	symn libc_var_as_opt; // variant.asOptional(var, type): null if the variant is not of the type, used for optional targets
 };
 
 /**

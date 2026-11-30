@@ -1,0 +1,36 @@
+inline "../decl.dictionary.cmpl";
+
+// an unknown key aborts the execution of the function
+void declDictMissingKey(pointer args) {
+	float64 constants[string] = { pi: 3.1415, e: 2.7182 };
+	float64 value = constants["tau"];            // runtime error: array index out of bounds
+}
+
+void declDictMissingCode(pointer args) {
+	string status[int32] = { 200: "ok", 404: "not found" };
+	string value = status[500];                  // runtime error: array index out of bounds
+}
+
+void declDictMissingName(pointer args) {
+	int32 colors[string] = DeclDictColor;
+	int32 value = colors["Pink"];                // runtime error: array index out of bounds
+}
+
+// the values of an enumeration are stored in read only memory
+void declDictWriteEnum(pointer args) {
+	int32 colors[string] = DeclDictColor;
+	colors["Red"] = 0;                           // runtime error: invalid memory access
+}
+
+int declDictErr1 = recover(null, declDictMissingKey);
+int declDictErr2 = recover(null, declDictMissingCode);
+int declDictErr3 = recover(null, declDictMissingName);
+int declDictErr4 = recover(null, declDictWriteEnum);
+
+assert(declDictErr1 == recover.illegalArrayAccess);
+assert(declDictErr2 == recover.illegalArrayAccess);
+assert(declDictErr3 == recover.illegalArrayAccess);
+assert(declDictErr4 == recover.illegalMemoryAccess);
+
+// the values are unchanged
+assertEq(0xff0000, declDictColors["Red"]);

@@ -41,6 +41,12 @@ const char *const type_name_obj = "object";
 const char *const type_name_str = ".cstr";
 
 const char *const tag_enum_values = ".values";
+const char *const tag_enum_names = ".names";
+const char *const type_name_map = ".dict";
+const char *const tag_dict_values = ".dict.values";
+const char *const tag_dict_keys = ".dict.keys";
+const char *const tag_dict_lookup = ".dictLookup";
+const char *const tag_dict_lookup_int = ".dictLookupInt";
 const char *const var_name_null = "null";
 
 // temporary / inaccessible variables
@@ -69,7 +75,48 @@ static const char *const type_get_lookup = "typename lookup(variant variable!)";
 static const char *const type_get_fields = "typename fields(typename type)";
 static const char *const type_get_field = "typename field(typename type, char name![*])";
 static const char *const type_get_next = "typename next(typename type)";
+static const char *const type_can_assign = "bool canAssign(typename variable, variant value, int32 mode)";
 static vmError typenameReflect(nfcContext ctx) {
+	if (ctx->proto == type_can_assign) {
+		rtContext rt = ctx->rt;
+		int mode = argI32(ctx, 0);
+		vmValue *var = getArg(ctx, vm_stk_align);
+		symn variable = vmPointer(rt, argRef(ctx, vm_stk_align + 2 * vm_ref_size));
+		if (variable == NULL) {
+			return nativeCallError;
+		}
+
+		// describe the value as a variable, the syntax tree is not available at runtime
+		struct astNode value = {0};
+		value.kind = TOKEN_var;
+		value.type = vmPointer(rt, var->type);
+		value.id.name = ".generated token";
+		if (var->ref != 0) {
+			// the value is known only if it is a global variable
+			symn link = rtLookup(rt, var->ref, KIND_var);
+			if (link != NULL && link->type == value.type) {
+				value.id.link = link;
+			}
+		}
+		else {
+			// the `null` value
+			for (symn sym = rt->main->fields; sym != NULL; sym = sym->global) {
+				if (isInline(sym) && castOf(sym) == CAST_ptr && sym->name != NULL && strcmp(sym->name, var_name_null) == 0) {
+					value.type = sym->type;
+					value.id.link = sym;
+					break;
+				}
+			}
+		}
+		if (value.type == NULL) {
+			return nativeCallError;
+		}
+		// the compiler context is not available at runtime
+		mode &= ATTR_mut | ATTR_opt | MASK_cast;
+		retI32(ctx, canAssign(NULL, variable, &value, mode) != CAST_any);
+		return noError;
+	}
+
 	if (ctx->proto == type_get_field) {
 		symn sym = rtLookup(ctx->rt, argRef(ctx, vm_ref_size), 0);
 		char *name = vmPointer(ctx->rt, argRef(ctx, 0));
@@ -157,6 +204,7 @@ static vmError typenameReflect(nfcContext ctx) {
 }
 
 static const char *const variant_as = "pointer as(variant var, typename type)";
+static const char *const variant_as_opt = "pointer asOptional(variant var, typename type)";
 static const char *const variant_get_type = "typename type(variant value)";
 static const char *const variant_get_data = "pointer data(variant value)";
 static vmError variantHelpers(nfcContext ctx) {
@@ -174,12 +222,16 @@ static vmError variantHelpers(nfcContext ctx) {
 	size_t symOffs = argRef(ctx, 0);
 	vmValue *varOffs = getArg(ctx, vm_ref_size);
 
-	if (ctx->proto == variant_as) {
+	if (ctx->proto == variant_as || ctx->proto == variant_as_opt) {
 		if (varOffs->type == symOffs) {
 			retRef(ctx, varOffs->ref);
-		} else {
-			retRef(ctx, 0);
+			return noError;
 		}
+		if (ctx->proto == variant_as && varOffs->ref != 0) {
+			// the value is not of the requested type, and the target is not optional
+			return illegalMemoryAccess;
+		}
+		retRef(ctx, 0);
 		return noError;
 	}
 	return nativeCallError;
@@ -188,7 +240,8 @@ static vmError variantHelpers(nfcContext ctx) {
 static const char *const object_create = "pointer create(typename type)";
 static const char *const object_init = "pointer init(typename type, pointer memory)";
 static const char *const object_destroy = "void destroy(object this)";
-static const char *const object_cast = "pointer as(object this, typename type)";
+static const char *const object_cast = "object as(object this, typename type)";
+static const char *const object_cast_opt = "object asOptional(object this, typename type)";
 static const char *const object_type = "typename type(object this)";
 static vmError objectHelpers(nfcContext ctx) {
 	rtContext rt = ctx->rt;
@@ -242,7 +295,7 @@ static vmError objectHelpers(nfcContext ctx) {
 		return noError;
 	}
 
-	if (ctx->proto == object_cast) {
+	if (ctx->proto == object_cast || ctx->proto == object_cast_opt) {
 		size_t offs = argRef(ctx, 0 * vm_ref_size);
 		symn sym = rtLookup(rt, offs, KIND_typ);
 		void *obj = vmPointer(rt, argRef(ctx, 1 * vm_ref_size));
@@ -258,6 +311,10 @@ static vmError objectHelpers(nfcContext ctx) {
 		symn type = vmPointer(rt, *(vmOffs*)obj);
 		while (type != NULL) {
 			if (type == type->type) {
+				if (ctx->proto == object_cast) {
+					// the object is not an instance of the requested type, and the target is not optional
+					return illegalMemoryAccess;
+				}
 				obj = NULL;
 				break;
 			}
@@ -408,6 +465,181 @@ static vmError enumLookup(nfcContext ctx) {
 	return illegalArrayAccess;
 }
 
+int isDictType(symn sym) {
+	if (sym == NULL || sym->name == NULL || !isTypename(sym) || castOf(sym) != CAST_val) {
+		return 0;
+	}
+	return sym->name == type_name_map || strcmp(sym->name, type_name_map) == 0;
+}
+
+symn dictValueType(symn type) {
+	if (!isDictType(type) || type->fields == NULL || type->fields->type == NULL) {
+		return NULL;
+	}
+	// the first field is the reference to the values: `Value values[*]`
+	return type->fields->type->type;
+}
+
+symn dictKeyType(symn type) {
+	if (!isDictType(type)) {
+		return NULL;
+	}
+	// the last field is the reference to the keys: `Key keys[*]`
+	symn keys = type->fields;
+	while (keys != NULL && keys->next != NULL) {
+		keys = keys->next;
+	}
+	if (keys == NULL || keys->type == NULL) {
+		return NULL;
+	}
+	return keys->type->type;
+}
+
+int isStringType(symn type) {
+	if (type == NULL || !isDynamicSizeArray(type) || type->type == NULL) {
+		return 0;
+	}
+	symn chr = type->type;
+	return isTypename(chr) && castOf(chr) == CAST_i32 && chr->size == 1 && chr->name != NULL && strcmp(chr->name, type_name_chr) == 0;
+}
+
+/// Create the type of the reference to the elements: `element[*]`.
+static symn newPointerArray(ccContext ctx, symn element) {
+	symn array = newSymn(ctx, ATTR_stat | KIND_typ | CAST_arr);
+	array->offs = vmOffset(ctx->rt, array);
+	array->size = vm_ref_size;
+	array->type = element;
+	return array;
+}
+
+symn newDictType(ccContext ctx, symn valueType, symn keyType) {
+	symn dict = newSymn(ctx, ATTR_stat | KIND_typ | CAST_val);
+	symn values = newSymn(ctx, KIND_var | CAST_ptr);
+	symn length = newSymn(ctx, KIND_var | refCast(ctx->type_int));
+	symn keys = newSymn(ctx, KIND_var | CAST_ptr);
+
+	// layout: {values, length, keys}, the first two members are the slice of the values
+	dict->name = ccUniqueStr(ctx, type_name_map, -1, -1);
+	dict->type = ctx->type_rec;
+	dict->offs = vmOffset(ctx->rt, dict);
+	dict->size = 3 * vm_ref_size;
+	dict->fields = values;
+
+	values->name = ccUniqueStr(ctx, tag_dict_values, -1, -1);
+	values->type = newPointerArray(ctx, valueType);
+	values->size = vm_ref_size;
+	values->offs = 0;
+	values->owner = dict;
+	values->next = length;
+
+	length->name = ccUniqueStr(ctx, "length", -1, -1);
+	length->type = ctx->type_int;
+	length->size = ctx->type_int->size;
+	length->offs = offsetOf(vmValue, length);
+	length->doc = type_doc_builtin;
+	length->owner = dict;
+	length->next = keys;
+
+	keys->name = ccUniqueStr(ctx, tag_dict_keys, -1, -1);
+	keys->type = newPointerArray(ctx, keyType);
+	keys->size = vm_ref_size;
+	keys->offs = 2 * vm_ref_size;
+	keys->owner = dict;
+	keys->next = NULL;
+	return dict;
+}
+
+static const char *const map_lookup_str = "pointer dictLookup(pointer dict, typename type, char key[], bool required)";
+static const char *const map_lookup_int = "pointer dictLookupInt(pointer dict, typename type, int64 key, bool required)";
+/// Lookup the value of a dictionary by key: the keys are searched in declaration order.
+static vmError dictLookup(nfcContext ctx) {
+	rtContext rt = ctx->rt;
+	struct nfcArgs al = rt->api.nfcArgs(ctx);
+	vmOffs *dict = rt->api.nextArg(&al)->ref;
+	symn type = rt->api.nextArg(&al)->ref;
+	struct nfcArgArr name = {0};
+	int64_t number = 0;
+	int byName = ctx->proto == map_lookup_str;
+	if (byName) {
+		name = rt->api.nextArg(&al)->arr;
+	}
+	else {
+		number = rt->api.nextArg(&al)->i64;
+	}
+	int required = rt->api.nextArg(&al)->i32 != 0;
+
+	symn element = dictValueType(type);
+	symn keyType = dictKeyType(type);
+	if (dict == NULL || element == NULL || keyType == NULL) {
+		return illegalState;
+	}
+
+	size_t valueSize = isFixedSizeArray(element) ? element->size : refSize(element);
+	char *values = vmPointer(rt, dict[0]);
+	size_t length = dict[1];
+	char *keys = vmPointer(rt, dict[2]);
+	if (values == NULL || keys == NULL) {
+		length = 0;
+	}
+
+	if (isEnumType(keyType)) {
+		// keys are stored as the values of the base type
+		keyType = keyType->type;
+	}
+	int isUnsigned = castOf(keyType) == CAST_u32 || castOf(keyType) == CAST_u64 || castOf(keyType) == CAST_bit;
+	for (size_t index = 0; index < length; index += 1) {
+		int found = 0;
+		if (byName) {
+			// keys are slices: {reference, length}
+			vmOffs *key = (vmOffs *) (keys + index * 2 * sizeof(vmOffs));
+			const char *str = vmPointer(rt, key[0]);
+			if (key[1] == name.length) {
+				found = name.length == 0 || (str != NULL && name.ref != NULL && memcmp(str, name.ref, name.length) == 0);
+			}
+		}
+		else {
+			int64_t value = 0;
+			const char *key = keys + index * keyType->size;
+			switch (keyType->size) {
+				default:
+					return illegalState;
+
+				case 1:
+					value = isUnsigned ? (int64_t) *(uint8_t *) key : (int64_t) *(int8_t *) key;
+					break;
+
+				case 2: {
+					int16_t i16;
+					memcpy(&i16, key, sizeof(i16));
+					value = isUnsigned ? (int64_t) (uint16_t) i16 : (int64_t) i16;
+					break;
+				}
+				case 4: {
+					int32_t i32;
+					memcpy(&i32, key, sizeof(i32));
+					value = isUnsigned ? (int64_t) (uint32_t) i32 : (int64_t) i32;
+					break;
+				}
+				case 8:
+					memcpy(&value, key, sizeof(value));
+					break;
+			}
+			found = value == number;
+		}
+		if (found) {
+			// the result is the reference of the value, to be read or written
+			retRef(ctx, vmOffset(rt, values + index * valueSize));
+			return noError;
+		}
+	}
+
+	if (!required) {
+		retRef(ctx, 0);
+		return noError;
+	}
+	return illegalArrayAccess;
+}
+
 // int recover(variant outError, pointer args, void action(pointer args));
 const char *const sys_try_exec = "int32 recover(pointer args, void action(pointer args))";
 static vmError sysRecover(nfcContext ctx) {
@@ -519,6 +751,11 @@ static void install_type(ccContext ctx, ccConfig config) {
 
 	ctx->type_str = install(ctx, type_name_str, ATTR_stat | KIND_typ | CAST_arr, vm_ref_size, ctx->type_chr, NULL);
 	ctx->type_str->fmt = type_fmt_string;
+
+	// string: slice of characters: `char[]`
+	ctx->type_string = install(ctx, "string", ATTR_stat | KIND_typ | CAST_arr, 2 * vm_ref_size, ctx->type_chr, NULL);
+	ctx->type_string->fields = ctx->length_ref;
+	ctx->type_string->doc = type_doc_builtin;
 
 	if (ctx->type_vid != NULL) {
 		ctx->void_tag = lnkNode(ctx, ctx->type_vid);
@@ -845,6 +1082,18 @@ static int install_base(ccContext ctx, ccConfig config, vmError onHalt(nfcContex
 			// hidden from user code, used only by the compiler
 			ctx->libc_enm->name = ccUniqueStr(ctx, ".enumLookup", -1, -1);
 		}
+
+		// lookup the value of a dictionary by key: `dictionary[key]`
+		ctx->libc_map = ccAddCall(ctx, dictLookup, map_lookup_str);
+		ctx->libc_map_int = ccAddCall(ctx, dictLookup, map_lookup_int);
+		if (ctx->libc_map == NULL || ctx->libc_map_int == NULL) {
+			error = 2;
+		}
+		else {
+			// hidden from user code, used only by the compiler
+			ctx->libc_map->name = ccUniqueStr(ctx, tag_dict_lookup, -1, -1);
+			ctx->libc_map_int->name = ccUniqueStr(ctx, tag_dict_lookup_int, -1, -1);
+		}
 	}
 
 	// 4 reflection
@@ -852,7 +1101,8 @@ static int install_base(ccContext ctx, ccConfig config, vmError onHalt(nfcContex
 		enter(ctx, NULL, ctx->type_var);
 
 		if ((config & installLibs) != 0) {
-			error = error || !ccAddCall(ctx, variantHelpers, variant_as);
+			error = error || !(ctx->libc_var_as = ccAddCall(ctx, variantHelpers, variant_as));
+			error = error || !(ctx->libc_var_as_opt = ccAddCall(ctx, variantHelpers, variant_as_opt));
 			error = error || !ccAddCall(ctx, variantHelpers, variant_get_type);
 			error = error || !ccAddCall(ctx, variantHelpers, variant_get_data);
 		}
@@ -899,6 +1149,15 @@ static int install_base(ccContext ctx, ccConfig config, vmError onHalt(nfcContex
 			error = error || !ccAddCall(ctx, typenameReflect, type_get_is_opt);
 			error = error || !ccAddCall(ctx, typenameReflect, type_get_is_mut);
 			error = error || !ccAddCall(ctx, typenameReflect, type_get_next);
+			if ((field = ccAddCall(ctx, typenameReflect, type_can_assign)) != NULL && ccExtend(ctx, field)) {
+				// flags of the check: `typename.canAssign(type, value, typename.canAssign.strict)`
+				error = error || !ccDefInt(ctx, "strict", CAST_ptr);
+				error = error || !ccDefInt(ctx, "mutable", ATTR_mut);
+				error = error || !ccDefInt(ctx, "optional", ATTR_opt);
+				ccEnd(ctx, field);
+			} else {
+				error = 1;
+			}
 
 			/* TODO: more 4 reflection
 			error = error || !ccAddCall(rt, typenameReflect, "variant lookup(variant &obj, int options, string name, variant args...)");
@@ -907,7 +1166,6 @@ static int install_base(ccContext ctx, ccConfig config, vmError onHalt(nfcContex
 			error = error || !ccAddCall(rt, typenameReflect, "variant setValue(typename field, variant value)");
 			error = error || !ccAddCall(rt, typenameReflect, "variant getValue(typename field)");
 
-			error = error || !ccAddCall(rt, typenameReflect, "bool canAssign(typename type, variant value, bool strict)");
 			error = error || !ccAddCall(rt, typenameReflect, "bool instanceOf(typename type, variant obj)");
 			//~ */
 		}
@@ -930,7 +1188,8 @@ static int install_base(ccContext ctx, ccConfig config, vmError onHalt(nfcContex
 			error = error || !(ctx->libc_new = ccAddCall(ctx, objectHelpers, object_create));
 			error = error || !(ctx->libc_ini = ccAddCall(ctx, objectHelpers, object_init));
 			error = error || !ccAddCall(ctx, objectHelpers, object_destroy);
-			error = error || !ccAddCall(ctx, objectHelpers, object_cast);
+			error = error || !(ctx->libc_obj_as = ccAddCall(ctx, objectHelpers, object_cast));
+			error = error || !(ctx->libc_obj_as_opt = ccAddCall(ctx, objectHelpers, object_cast_opt));
 			error = error || !ccAddCall(ctx, objectHelpers, object_type);
 		}
 
@@ -964,6 +1223,7 @@ ccContext ccInit(rtContext ctx, ccConfig config, vmError onHalt(nfcContext)) {
 	cc->genStaticGlobals = 1;
 	cc->errPrivateAccess = 1;
 	cc->errUninitialized = 1;
+	cc->errOptionalAssign = 1;
 
 	install_type(cc, config);
 	install_emit(cc, config);

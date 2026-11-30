@@ -831,6 +831,9 @@ function execute(cmd, args) {
 				if (hasStyle('allowPrivateAccess', 'checked')) {
 					experimentalFlags += '+public';
 				}
+				if (hasStyle('allowOptionalAssign', 'checked')) {
+					experimentalFlags += '+optional';
+				}
 			}
 			// do not use standard input
 			execArgs.push('-X' + experimentalFlags);

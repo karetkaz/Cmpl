@@ -42,7 +42,7 @@ struct TabPage: Layout {
 	}
 
 	static bool onMeasurePage(Layout layout, Rect rect&) {
-		TabPage parent = layout.data.as(TabPage);
+		TabPage parent? = layout.data.as(TabPage);
 		if (parent != null && parent.active != layout) {
 			// view is hidden
 			rect.setSize(0, 0);
@@ -78,8 +78,8 @@ struct TabPage: Layout {
 	static void onDrawSeparator(View this, Image offs, Rect rect) {}
 
 	static void onClickTab(Button button, int32 clicks) {
-		if (Layout page = button.data.as(Layout)) {
-			if (TabPage tabs& = page.data.as(Layout)) {
+		if (Layout page? = button.data.as(Layout)) {
+			if (TabPage tabs&? = page.data.as(TabPage)) {
 				if (tabs.active == page) {
 					return;
 				}
@@ -189,13 +189,11 @@ struct Select: Layout {
 			error("invalid index selected", index);
 			return this;
 		}
-		Button button = this.panel.items[index].view.as(Button);
-		if (button == null) {
+		if (Button button? = this.panel.items[index].view.as(Button)) {
+			this.selected = button;
+			this.states[0] = button.text;
 			return this;
 		}
-
-		this.selected = button;
-		this.states[0] = button.text;
 		return this;
 	}
 

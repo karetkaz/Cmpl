@@ -409,7 +409,7 @@ struct Layout: View {
 		bool result = false;
 		if (mode & State.hovered && this.hoveredIndex >= 0) {
 			View view = this.items[this.hoveredIndex].view;
-			if (Layout layout = view.as(Layout)) {
+			if (Layout layout? = view.as(Layout)) {
 				clearState(layout, mode);
 			}
 			this.hoveredIndex = -1;
@@ -417,7 +417,7 @@ struct Layout: View {
 		}
 		if (mode & State.pressed && this.pressedIndex >= 0) {
 			View view = this.items[this.pressedIndex].view;
-			if (Layout layout = view.as(Layout)) {
+			if (Layout layout? = view.as(Layout)) {
 				clearState(layout, mode);
 			}
 			this.pressedIndex = -1;
@@ -425,7 +425,7 @@ struct Layout: View {
 		}
 		if (mode & State.focused && this.focusedIndex >= 0) {
 			View view = this.items[this.focusedIndex].view;
-			if (Layout layout = view.as(Layout)) {
+			if (Layout layout? = view.as(Layout)) {
 				clearState(layout, mode);
 			}
 			this.focusedIndex = -1;
@@ -440,7 +440,7 @@ struct Layout: View {
 			return null;
 		}
 		View view = this.items[this.pressedIndex].view;
-		if (Layout layout = view.as(Layout)) {
+		if (Layout layout? = view.as(Layout)) {
 			View child = getPressed(layout);
 			if (child != null) {
 				return child;
@@ -455,7 +455,7 @@ struct Layout: View {
 			return null;
 		}
 		View view = this.items[this.focusedIndex].view;
-		if (Layout layout = view.as(Layout)) {
+		if (Layout layout? = view.as(Layout)) {
 			View child = getFocused(layout);
 			if (child != null) {
 				return child;
@@ -478,7 +478,7 @@ struct Layout: View {
 				this.focusedIndex = i;
 				return true;
 			}
-			if (Layout layout = view.as(Layout)) {
+			if (Layout layout? = view.as(Layout)) {
 				if (layout.setFocused(focus) && this.focusedIndex != i) {
 					this.clearState(State.focused);
 					this.focusedIndex = i;
@@ -708,7 +708,7 @@ struct Layout: View {
 			// already in focus, do not focus
 			focusable = false;
 		}
-		else if (Layout layout = view.as(Layout)) {
+		else if (Layout layout? = view.as(Layout)) {
 			if (layout.focusedIndex == -1) {
 				// child is a layout, with no focused item
 				focusable = false;
@@ -858,7 +858,7 @@ struct Layout: View {
 				}
 
 				Style.align(r, &rect, align);
-				if (Layout layout = view.as(Layout)) {
+				if (Layout layout? = view.as(Layout)) {
 					layout.onLayout(layout, &rect);
 				}
 
@@ -943,7 +943,7 @@ struct Layout: View {
 				}
 
 				Style.align(r, &rect, align);
-				if (Layout layout = view.as(Layout)) {
+				if (Layout layout? = view.as(Layout)) {
 					layout.onLayout(layout, &rect);
 				}
 
@@ -999,7 +999,7 @@ struct Layout: View {
 
 			View view& = item.view;
 			Style.align(measured, &rect, item.align);
-			if (Layout layout = view.as(Layout)) {
+			if (Layout layout? = view.as(Layout)) {
 				layout.onLayout(layout, &rect);
 			}
 		}
@@ -1083,7 +1083,7 @@ struct Widget: Layout {
 			return false;
 		}
 
-		Layout this& = view.as(Layout);
+		Layout this&? = view.as(Layout);
 		if (this == null) {
 			// view is not a layout, and is focusable
 			return true;
@@ -1210,7 +1210,7 @@ struct Widget: Layout {
 /// Return the nearest widget containing the given `view`
 Widget getWidget(View view&) {
 	for (View v&? = view; v != null; v = v.parent) {
-		if (Widget w = v.as(Widget)) {
+		if (Widget w? = v.as(Widget)) {
 			return w;
 		}
 		// todo: check for cycles (indirect)
@@ -1224,7 +1224,7 @@ void focus(View view) {
 	static void clearFocus(Layout layout) {
 		for (int i = 0; i < layout.itemCount; i += 1) {
 			View view = layout.items[i].view;
-			if (Layout child = view.as(Layout)) {
+			if (Layout child? = view.as(Layout)) {
 				clearFocus(child);
 			}
 		}
@@ -1234,7 +1234,7 @@ void focus(View view) {
 	}
 	Widget widget = getWidget(&view);
 
-	Layout layout = view.as(Layout);
+	Layout layout? = view.as(Layout);
 	if (layout == null) {
 		// the view is a leaf node, focus it
 		widget.clearFocus();
@@ -1281,7 +1281,7 @@ bool hasFocused(Layout this, View items...) {
 		}
 	}
 
-	if (Layout layout = view.as(Layout)) {
+	if (Layout layout? = view.as(Layout)) {
 		return hasFocused(layout, ...items);
 	}
 	return false;
@@ -1310,7 +1310,7 @@ bool hasPressed(Layout this, View items...) {
 		}
 	}
 
-	if (Layout layout = view.as(Layout)) {
+	if (Layout layout? = view.as(Layout)) {
 		return hasPressed(layout, ...items);
 	}
 	return false;

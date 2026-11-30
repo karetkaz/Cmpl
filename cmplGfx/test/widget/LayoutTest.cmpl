@@ -256,7 +256,7 @@ static bool syncAlignment(Switch this, int value) {
 		layout.setAlignment(i, itemAlign);
 	}
 
-	if (Widget w = layout.parent().as(Widget)) {
+	if (Widget w? = layout.parent().as(Widget)) {
 		int layoutAlign = Style.center;
 		if (layoutAlignTop.selected) {
 			layoutAlign |= Style.top;

@@ -86,7 +86,7 @@ FileWriter FileWriter(char path[], bool append) {
 /// Open the file at the given `path` for buffered writing, `append` to the end of an existing file or create a new one
 BufferedFileWriter BufferedFileWriter(char path[], bool append) {
 	return {
-		buffer: null,
+		buffer: {...?},
 		file: append ? File.append(path) : File.create(path),
 	};
 }

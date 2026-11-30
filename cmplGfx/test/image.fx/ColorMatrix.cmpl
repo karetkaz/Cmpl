@@ -268,7 +268,7 @@ int32 onEvent(int32 action, int32 button, int32 x, int32 y) {
 		.mul(ColorMatrix.tint(tint.value))
 		.mul(ColorMatrix.hue(Float32.radians(hue.value)));
 
-	if (mat4f m& = preset.selectedData().as(mat4f)) {
+	if (mat4f m? = preset.selectedData().as(mat4f)) {
 		// apply preset
 		mat = mat.mul(m);
 	}

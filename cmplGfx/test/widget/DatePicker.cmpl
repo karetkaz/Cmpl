@@ -72,10 +72,10 @@ struct WeekButton: IntButton { }
 
 struct DatePicker: Layout {
 	Timestamp timestamp = Timestamp.now();
-	IntButton btnYear = null;
-	IntButton btnMonth = null;
-	IntButton btnDay = null;
-	Layout btnDays = null;
+	IntButton btnYear? = null;
+	IntButton btnMonth? = null;
+	IntButton btnDay? = null;
+	Layout btnDays? = null;
 	bool header = true;
 	Style weekStyle = Widget.defaultStyle;
 
@@ -110,10 +110,10 @@ struct DatePicker: Layout {
 		for (int i = 8; i < this.btnDays.size(); i += 1) {
 			Datetime parts = Datetime(start);
 			View btn = this.btnDays.getView(i);
-			if (WeekButton button = btn.as(WeekButton)) {
+			if (WeekButton button? = btn.as(WeekButton)) {
 				button.update(parts.isoWeek);
 			}
-			if (DayButton button = btn.as(DayButton)) {
+			if (DayButton button? = btn.as(DayButton)) {
 				if (this.btnMonth.value == parts.month) {
 					button.timestamp = start;
 					button.enabled = true;

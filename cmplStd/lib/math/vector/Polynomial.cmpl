@@ -172,7 +172,7 @@ struct Polynomial/*(typename scalar)*/: TextWriter.Writeable {
 }
 
 /// Create a new polynomial by copying the given one.
-inline Polynomial(Polynomial copy!) = Polynomial.create(copy.degree(), copy.coefficients);
+inline Polynomial(Polynomial copy!) = Polynomial.create(copy.degree(), copy.coefficients[...copy.degree() + 1]);
 
 /// Create a new polynomial with the given values, coefficients are reversed(lowest index === highest degree)
 Polynomial Polynomial(scalar values...) {

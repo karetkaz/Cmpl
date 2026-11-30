@@ -185,8 +185,35 @@ int isEnumTable(symn sym);
 /// The hidden static array containing the values of an enumeration, in declaration order.
 symn enumValues(symn type);
 
+/// The hidden static array containing the names of the values of an enumeration, in declaration order.
+symn enumNames(symn type);
+
+/// Check if the symbol is a dictionary type: `Value name[Key]`.
+/// A dictionary is a record of: reference to the values, length, reference to the keys.
+int isDictType(symn sym);
+
+/// The type of the values of a dictionary type.
+symn dictValueType(symn type);
+
+/// The type of the keys of a dictionary type.
+symn dictKeyType(symn type);
+
+/// Check if the type is a slice of characters: `string`, `char[]`.
+int isStringType(symn type);
+
+/// Create a dictionary type with the given types for values and keys.
+symn newDictType(ccContext ctx, symn valueType, symn keyType);
+
 /// The `required` argument of a runtime lookup by name `Enum[name]`, null if the expression is not a lookup.
 astn enumLookupRequired(ccContext ctx, astn ast);
+
+/**
+ * The value is assigned to an optional target, or compared with null: a failing lookup results null, not an error.
+ *   enumeration lookup by name: `Enum value? = Enum[name];`
+ *   type cast: `Layout layout? = view.as(Layout);`
+ * @return true if the value is a type cast.
+ */
+int optionalLookup(ccContext ctx, astn value);
 
 static inline size_t refSize(symn sym) {
 	switch (refCast(sym)) {
@@ -244,16 +271,30 @@ symn install(ccContext ctx, const char *name, ccKind kind, size_t size, symn typ
 /// Look up an identifier.
 symn lookup(ccContext ctx, symn sym, astn ast, astn args, ccKind filter, int raise);
 
+/// names of the builtin symbols, to recognize them at runtime
+extern const char *const type_name_fun;
+extern const char *const type_name_ptr;
+extern const char *const type_name_var;
+
 /**
  * Check if a value can be assigned to a symbol.
+ * The method is a list of reasons why the assignment can not be done.
  *
- * @param ctx Compiler context.
- * @param variable Variable to be assigned to.
+ * @param ctx Compiler context, null at runtime (used by reflection).
+ * @param variable Variable (or type of the variable) to be assigned to.
  * @param value Value to be assigned.
- * @param strict Strict mode: casts are not enabled.
- * @return Cast of the assignment if it can be done.
+ * @param mode Strict mode (CAST_ptr): the value is not converted;
+ *   ATTR_mut: reject mutable references to immutable values;
+ *   ATTR_opt: reject optional values assigned to non-optional references;
+ *   ATTR_stat: reject untyped pointers assigned to typed references, except constants like `null`.
+ * @return CAST_any if the value can not be assigned, otherwise the way the assignment is done:
+ *   CAST_val: by value, the value or the elements of the fixed size array are copied;
+ *   CAST_ptr: by reference;
+ *   CAST_obj: by reference to an object (reference counted);
+ *   CAST_arr: slice, reference and length;
+ *   CAST_var: variant, reference and type.
  */
-ccKind canAssign(ccContext ctx, symn variable, astn value, int strict);
+ccKind canAssign(ccContext ctx, symn variable, astn value, int mode);
 
 /**
  * Type Check an expression.

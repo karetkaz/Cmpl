@@ -19,7 +19,7 @@ Syntax is similar to c / js influenced by:
 - [x] [Fixed-size arrays](#fixed-size-arrays): `int fixed[30];` (length known by the compiler)
 - [x] [Dynamic-size arrays](#dynamic-size-arrays): `int dynamic[] = fixed;` (length known at runtime)
 - [x] [Unknown-size arrays](#unknown-size-arrays): `int memcmp(uint8 a[*], uint8 b[*], int size);` (length known by the developer)
-- [ ] Associative arrays: `double constants[string] = {"pi": 3.1415, ...};`
+- [x] [Dictionaries](#dictionaries): `float64 constants[string] = {pi: 3.1415, ...};` (values looked up by key)
 
 ### Enumerations are enumerations:
 - [x] Enumeration values are named constants of a given base type (number, object, function, ...).
@@ -27,7 +27,7 @@ Syntax is similar to c / js influenced by:
 - [x] Enumeration type is an object: `int field = EnumName.field;`.
 - [x] Enumeration type is an array: `int array[] = EnumName;` or `int field = EnumName[0];`.
 - [x] Enumeration type is a dictionary: `int field = EnumName["field"];`.
-- [ ] Enumeration type is an associative array: `int array[string] = EnumName;`.
+- [x] Enumeration type is an associative array: `int array[string] = EnumName;`.
 
 ### Expressions can be aliased with the `inline` keyword.
 - [x] aliasing a type: `inline double = float64;`
@@ -986,11 +986,13 @@ The array type is a collection of zero or more elements of the same type.
 Allocates the space required for all the elements.
 - Passed to functions by reference.
 - The compiler knows the type of the elements and also the length.
+- Initialized and assigned by value: the elements are copied, only from a fixed-size array with the same element type and length.
 
 ### Dynamic-size arrays
 A slice: a pair of a pointer to the first element and an integer containing the length.
 - Initialized, assigned and passed to functions by reference, followed by the length.
 - The compiler knows the type of the elements; the length is known at runtime.
+- Can reference fixed-size arrays and slices with the same element type, but not unknown-size arrays (the length is missing; slice them: `array[...length]`).
 
 ### Unknown-size arrays
 Pointers are arrays without a known length; useful to pass data to native functions.
@@ -1006,6 +1008,12 @@ Pointers are arrays without a known length; useful to pass data to native functi
 // fixed-size: the compiler knows the element type and the length; passed by reference
 int32 declArrFixed[2] = {42, 97};
 assertEq(2, declArrFixed.length);
+
+// a fixed-size array is copied by value, the lengths must be equal
+int32 declArrFixedCopy[2] = declArrFixed;
+declArrFixedCopy[0] = 13;
+assertEq(42, declArrFixed[0]);
+//int32 declArrFixedErr[3] = declArrFixed;  // compilation error: the length is different
 
 // dynamic-size (a slice): a pointer + length pair, length known at runtime
 int32 declArrSlice[] = {42, 97, 13};
@@ -1336,6 +1344,7 @@ The values of a named enumeration can be looked up by name: `Enum["name"]`.
   an unknown name aborts the execution with an array index out of bounds error: `Enum value = Enum[name];`.
 - An optional target receives `null` instead of aborting: `Enum value? = Enum[name];`,
   to check if the name exists use a declaration in the condition: `if (Enum value? = Enum[name]) { ... }`.
+- `Base values[string] = Enum;` is a [dictionary](#dictionaries) with all the values, the keys are the names of the values.
 
 ### Record enumeration
 The base type of an enumeration can be a record; each value is initialized with a literal of the record.
@@ -1441,6 +1450,11 @@ DeclEnumStatus declEnumByName = DeclEnumStatus["NotFound"];   // resolved at com
 assert(declEnumByName == DeclEnumStatus.NotFound);
 // DeclEnumStatus declEnumBadName = DeclEnumStatus["Moved"]; // error: `Moved` is not a value of `DeclEnumStatus`
 
+// an enumeration can be assigned to a dictionary: the keys are the names of the values
+int32 declEnumDict[string] = DeclEnumStatus;
+assertEq(3, declEnumDict.length);
+assertEq(404, declEnumDict["NotFound"]);
+
 char declEnumGoneName[] = "Gone";
 DeclEnumStatus declEnumByRuntimeName = DeclEnumStatus[declEnumGoneName];   // aborts if not found
 assertEq(405, declEnumByRuntimeName);
@@ -1539,7 +1553,7 @@ DeclEnumShapes declEnumShape = DeclEnumShapes.Box;
 assertEq(4, declEnumShape.sides);
 assert(object.type(declEnumShape) == DeclEnumBox);
 assert(declEnumShape == DeclEnumShapes[1]);
-if (DeclEnumBox declEnumBox = object.as(declEnumShape, DeclEnumBox)) {
+if (DeclEnumBox declEnumBox? = object.as(declEnumShape, DeclEnumBox)) {
 	assertEq(20, declEnumBox.height);
 }
 DeclEnumShape declEnumShapes[] = DeclEnumShapes;         // a slice of references to the values
@@ -1570,6 +1584,144 @@ assert(easingEnum(.5) < 1 && easingEnum(.5) > 0);
 float64 easingFunc(float64 x) = Easing["expo"];
 assert(easingFunc(1) == 1 && easingFunc(0) == 0);
 assert(easingFunc(.5) < 1 && easingFunc(.5) > 0);
+```
+
+## Dictionaries
+A dictionary maps keys of one type to values of another type: `ValueType name[KeyType] = {key: value, ...};`.
+- The type of the keys can be `string`, an integer type (including `char` and `bool`), or an enumeration of integers.
+- The keys are fixed by the initializer: values can be read and changed, but keys can not be added or removed.
+- The keys and the values are stored in two tables, in the order of the declaration.
+- A dictionary is a value containing the references to these tables: assigning it, or passing it
+  as an argument does not copy the keys and the values.
+- Declaring a dictionary of fixed size arrays, or an array of dictionaries is not supported.
+
+### Dictionary literals
+The initializer of a dictionary is written the same way as the values of an [enumeration](#enumerations).
+- A key of a `string` dictionary is an identifier or a string literal: `{pi: 3.14, "e": 2.71}`.
+- A key of any other dictionary is a literal, or the name of a constant: `{404: "not found"}`.
+- A value can be given explicitly with `key: value`; the value can be any expression, or the literal of a record.
+- A value without an initializer is numbered automatically, only if the keys are strings and the values are integers:
+  the first value is 0, every other value is the previous integer value plus one.
+- Each key can be used only once, `{}` is an empty dictionary.
+- The literal can initialize only a variable, not the member of a record.
+
+### Dictionary lookup
+The values of a dictionary are looked up by key: `dictionary[key]`.
+- The keys are compared one by one, in the order of the declaration; strings are compared with their length.
+- An unknown key aborts the execution with an array index out of bounds error: `int value = dictionary[key];`.
+- An optional target receives `null` instead of aborting: `int value? = dictionary[key];`,
+  to check if the key exists use a declaration in the condition: `if (int value? = dictionary[key]) { ... }`.
+- The value can be changed if the dictionary is mutable: `dictionary[key] = value;`.
+- `dictionary.length` is the count of the values.
+- `ValueType values[] = dictionary;` is a slice with all the values.
+
+### Enumeration as a dictionary
+A named enumeration can be assigned to a dictionary with `string` keys and values of the base type of the enumeration:
+`Base values[string] = Enum;`.
+- The names of the values are the keys, nothing is copied.
+- The values of an enumeration are stored in read only memory: modifying one through the dictionary
+  aborts the execution with an invalid memory access error.
+
+**Example**
+
+```cmpl
+// dictionaries: values looked up by key
+
+float64 declDictConstants[string] = {
+	pi: 3.1415,          // an identifier used as key is the same as the string: "pi"
+	"e": 2.7182,
+	"golden ratio": 1.618,
+};
+assertEq(3, declDictConstants.length);
+assert(declDictConstants["pi"] == 3.1415);
+assert(declDictConstants["e"] == 2.7182);
+assert(declDictConstants["golden ratio"] == 1.618);
+
+// values can be changed, keys can not be added
+declDictConstants["pi"] = 3.14;
+assert(declDictConstants["pi"] == 3.14);
+// float64 declDictMissing = declDictConstants["tau"];   // runtime error: array index out of bounds
+
+// an optional target receives null if the key is not found
+char declDictKey[] = "e";
+int32 declDictFound = 0;
+if (float64 declDictValue? = declDictConstants[declDictKey]) {
+	assert(declDictValue == 2.7182);
+	declDictFound += 1;
+}
+if (float64 declDictValue? = declDictConstants["tau"]) {
+	declDictFound += 10;
+}
+assertEq(1, declDictFound);
+
+// a dictionary is a slice of its values, in the order of the declaration
+float64 declDictValues[] = declDictConstants;
+assertEq(3, declDictValues.length);
+assert(declDictValues[1] == 2.7182);
+
+// integer values of string keys are numbered like the values of an enumeration
+int32 declDictDays[string] = { mon, tue, wed: 10, thu };
+assertEq(0, declDictDays["mon"]);
+assertEq(1, declDictDays["tue"]);
+assertEq(10, declDictDays["wed"]);
+assertEq(11, declDictDays["thu"]);
+
+// integer keys: a sparse array
+string declDictStatus[int32] = {
+	200: "ok",
+	404: "not found",
+};
+int32 declDictCode = 404;
+string declDictMessage = declDictStatus[declDictCode];
+assertEq(9, declDictMessage.length);
+assert(declDictMessage[0] == 'n');
+
+// the values can be records, initialized with literals
+struct DeclDictPoint {
+	int32 x;
+	int32 y;
+}
+DeclDictPoint declDictPoints[string] = {
+	origin: { x: 0, y: 0 },
+	unit: { x: 1, y: 1 },
+};
+assertEq(1, declDictPoints["unit"].y);
+declDictPoints["origin"].x = 5;
+assertEq(5, declDictPoints["origin"].x);
+
+// assigning or passing a dictionary does not copy the keys and values
+int32 declDictSum(int32 values[string]) {
+	return values["mon"] + values["thu"];
+}
+int32 declDictAlias[string] = declDictDays;
+declDictAlias["mon"] = 4;
+assertEq(4, declDictDays["mon"]);
+assertEq(15, declDictSum(declDictDays));
+
+// an empty dictionary
+int32 declDictEmpty[string] = {};
+assertEq(0, declDictEmpty.length);
+
+// an immutable dictionary with constant values is initialized by the compiler
+static int32 declDictPrimes![string] = { two: 2, three: 3, five: 5 };
+assertEq(5, declDictPrimes["five"]);
+// declDictPrimes["five"] = 6;              // error: constants can not be assigned
+
+// an enumeration is a dictionary of its values, the keys are the names of the values
+enum DeclDictColor: int32 {
+	Red: 0xff0000,
+	Green: 0x00ff00,
+	Blue: 0x0000ff,
+}
+int32 declDictColors[string] = DeclDictColor;
+assertEq(3, declDictColors.length);
+assertEq(0x00ff00, declDictColors["Green"]);
+if (int32 declDictPink? = declDictColors["Pink"]) {
+	assert(false);
+}
+// declDictColors["Red"] = 0;               // runtime error: invalid memory access
+// int64 declDictWide[string] = DeclDictColor;   // error: the values must have the base type of the enumeration
+// int32 declDictIndex[int32] = DeclDictColor;   // error: the keys must be strings
 ```
 
 ## Records

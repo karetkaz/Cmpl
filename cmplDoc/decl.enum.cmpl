@@ -27,6 +27,7 @@ The values of a named enumeration can be looked up by name: `Enum["name"]`.
   an unknown name aborts the execution with an array index out of bounds error: `Enum value = Enum[name];`.
 - An optional target receives `null` instead of aborting: `Enum value? = Enum[name];`,
   to check if the name exists use a declaration in the condition: `if (Enum value? = Enum[name]) { ... }`.
+- `Base values[string] = Enum;` is a [dictionary](#dictionaries) with all the values, the keys are the names of the values.
 
 ### Record enumeration
 The base type of an enumeration can be a record; each value is initialized with a literal of the record.
@@ -133,6 +134,11 @@ DeclEnumStatus declEnumByName = DeclEnumStatus["NotFound"];   // resolved at com
 assert(declEnumByName == DeclEnumStatus.NotFound);
 // DeclEnumStatus declEnumBadName = DeclEnumStatus["Moved"]; // error: `Moved` is not a value of `DeclEnumStatus`
 
+// an enumeration can be assigned to a dictionary: the keys are the names of the values
+int32 declEnumDict[string] = DeclEnumStatus;
+assertEq(3, declEnumDict.length);
+assertEq(404, declEnumDict["NotFound"]);
+
 char declEnumGoneName[] = "Gone";
 DeclEnumStatus declEnumByRuntimeName = DeclEnumStatus[declEnumGoneName];   // aborts if not found
 assertEq(405, declEnumByRuntimeName);
@@ -231,7 +237,7 @@ DeclEnumShapes declEnumShape = DeclEnumShapes.Box;
 assertEq(4, declEnumShape.sides);
 assert(object.type(declEnumShape) == DeclEnumBox);
 assert(declEnumShape == DeclEnumShapes[1]);
-if (DeclEnumBox declEnumBox = object.as(declEnumShape, DeclEnumBox)) {
+if (DeclEnumBox declEnumBox? = object.as(declEnumShape, DeclEnumBox)) {
 	assertEq(20, declEnumBox.height);
 }
 DeclEnumShape declEnumShapes[] = DeclEnumShapes;         // a slice of references to the values

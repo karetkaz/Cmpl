@@ -5,11 +5,13 @@ The array type is a collection of zero or more elements of the same type.
 Allocates the space required for all the elements.
 - Passed to functions by reference.
 - The compiler knows the type of the elements and also the length.
+- Initialized and assigned by value: the elements are copied, only from a fixed-size array with the same element type and length.
 
 ### Dynamic-size arrays
 A slice: a pair of a pointer to the first element and an integer containing the length.
 - Initialized, assigned and passed to functions by reference, followed by the length.
 - The compiler knows the type of the elements; the length is known at runtime.
+- Can reference fixed-size arrays and slices with the same element type, but not unknown-size arrays (the length is missing; slice them: `array[...length]`).
 
 ### Unknown-size arrays
 Pointers are arrays without a known length; useful to pass data to native functions.
@@ -26,6 +28,12 @@ inline "*example:tail";
 // fixed-size: the compiler knows the element type and the length; passed by reference
 int32 declArrFixed[2] = {42, 97};
 assertEq(2, declArrFixed.length);
+
+// a fixed-size array is copied by value, the lengths must be equal
+int32 declArrFixedCopy[2] = declArrFixed;
+declArrFixedCopy[0] = 13;
+assertEq(42, declArrFixed[0]);
+//int32 declArrFixedErr[3] = declArrFixed;  // compilation error: the length is different
 
 // dynamic-size (a slice): a pointer + length pair, length known at runtime
 int32 declArrSlice[] = {42, 97, 13};

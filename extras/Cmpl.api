@@ -13,6 +13,10 @@ typename.isIndirect(type: typename): bool # @builtin
 typename.isOptional(type: typename): bool # @builtin
 typename.isMutable(type: typename): bool # @builtin
 typename.next(type: typename): typename # @builtin
+typename.canAssign(variable: typename, value: variant, mode: int32): bool # @builtin
+typename.canAssign.strict # @builtin
+typename.canAssign.mutable # @builtin
+typename.canAssign.optional # @builtin
 void # @builtin
 bool # @builtin
 char # @builtin
@@ -72,13 +76,15 @@ pointer.move(dst: pointer, src: pointer, size: int32): pointer # @builtin
 pointer.compare(dst: pointer, src: pointer, size: int32): int32 # @builtin
 variant # @builtin
 variant.as(var: variant, type: typename): pointer # @builtin
+variant.asOptional(var: variant, type: typename): pointer # @builtin
 variant.type(value: variant): typename # @builtin
 variant.data(value: variant): pointer # @builtin
 object # @builtin
 object.create(type: typename): pointer # @builtin
 object.init(type: typename, memory: pointer): pointer # @builtin
 object.destroy(this: object): void # @builtin
-object.as(this: object, type: typename): pointer # @builtin
+object.as(this: object, type: typename): object # @builtin
+object.asOptional(this: object, type: typename): object # @builtin
 object.type(this: object): typename # @builtin
 function # @builtin
 null # @builtin
@@ -1563,7 +1569,7 @@ Mesh.destroy(mesh: Mesh): void # @builtin
 Mesh.openObj(path: char[]): Mesh # @builtin
 Mesh.open3ds(path: char[]): Mesh # @builtin
 Mesh.saveObj(mesh: Mesh, path: char[]): void # @builtin
-Mesh.normalize(mesh: Mesh, tolerance: float32, center: float32[3], resize: float32[3]): void # @builtin
+Mesh.normalize(mesh: Mesh, tolerance: float32, center: float32[4], resize: float32[4]): void # @builtin
 Mesh.addVertex(mesh: Mesh, x: float32, y: float32, z: float32): int32 # @builtin
 Mesh.addLine(mesh: Mesh, v1: int32, v2: int32): int32 # @builtin
 Mesh.addFace(mesh: Mesh, v1: int32, v2: int32, v3: int32): int32 # @builtin

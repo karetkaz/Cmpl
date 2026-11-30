@@ -320,7 +320,7 @@ int32 onEvent(int32 action, int32 button, int32 x, int32 y) {
 	debug.startTimer();
 	bool reverse = chkReverse.selected != 0;
 	offs.copy(reverse ? base : blend);
-	if (BlendButton selected = debug.getWidget().getFocused().as(BlendButton)) {
+	if (BlendButton selected? = debug.getWidget().getFocused().as(BlendButton)) {
 		offs.copy(0, 0, reverse ? blend : base, null, selected.blend);
 		// optionally apply the blend effect with alpha strength (copying back the original image)
 		offs.blendAlpha(0, 0, reverse ? base : blend, null, 256 * (1 - btnAlpha.value));

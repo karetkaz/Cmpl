@@ -54,6 +54,7 @@ inline "./decl.function.pure.cmpl";
 inline "./decl.function.constructor.cmpl";
 inline "./decl.function.reflection.cmpl";
 inline "./decl.enum.cmpl";
+inline "./decl.dictionary.cmpl";
 inline "./decl.record.cmpl";
 inline "./decl.record.member.cmpl";
 inline "./decl.record.literal.cmpl";

@@ -469,6 +469,246 @@ static int isEnumTableAst(astn variable) {
 
 static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer, astn list);
 
+/// Check if the type can be used as the type of the keys of a dictionary: string, integers and enumerations of them.
+static int isDictKeyType(symn type) {
+	if (isStringType(type)) {
+		return 1;
+	}
+	if (isEnumType(type) && type->type != NULL) {
+		type = type->type;
+	}
+	if (!isTypename(type) || type->params != NULL) {
+		return 0;
+	}
+	switch (castOf(type)) {
+		default:
+			return 0;
+
+		case CAST_bit:
+		case CAST_i32:
+		case CAST_u32:
+		case CAST_i64:
+		case CAST_u64:
+			return 1;
+	}
+}
+
+/// Append a hidden fixed size array to the storage of the variable: `element name[length]`, see the literals of slices.
+static symn dictBackingArray(ccContext ctx, symn ref, const char *name, symn element, size_t length) {
+	size_t elementSize = isFixedSizeArray(element) ? element->size : refSize(element);
+	symn arr = newSymn(ctx, ATTR_stat | KIND_typ | CAST_arr);
+	symn var = newSymn(ctx, KIND_var | CAST_val | (ref->kind & ATTR_mut));
+
+	addLength(ctx, arr, intNode(ctx, length));
+	var->file = arr->file = ref->file;
+	var->line = arr->line = ref->line;
+	var->name = name;
+
+	arr->offs = vmOffset(ctx->rt, arr);
+	arr->type = element;
+	var->owner = ref;
+	var->type = arr;
+
+	var->size = arr->size = length * elementSize;
+	var->offs = padOffset(ref->size, 8);
+	ref->size = var->offs + var->size;
+	return var;
+}
+
+/// Reference a member of the variable: `variable.member`.
+static astn dictMemberNode(ccContext ctx, symn ref, symn member, int backing) {
+	astn node = opNode(ctx, member->type, OPER_dot, lnkNode(ctx, ref), lnkNode(ctx, member));
+	if (backing) {
+		// FIXME: force ignore indirection of the variable, the hidden arrays are part of its storage
+		node->op.lhso->type = ctx->emit_opc;
+	}
+	node->file = node->op.lhso->file = node->op.rhso->file = ref->file;
+	node->line = node->op.lhso->line = node->op.rhso->line = ref->line;
+	return node;
+}
+
+/// Append the initialization of a member to the list: `member := value;`
+static void dictInitMember(ccContext ctx, astn list, astn member, astn value) {
+	astn init = opNode(ctx, NULL, INIT_set, member, value);
+	init->file = value->file != NULL ? value->file : member->file;
+	init->line = value->file != NULL ? value->line : member->line;
+	if (typeCheck(ctx, NULL, init, 1) == NULL) {
+		error(ctx->rt, init->file, init->line, ERR_INVALID_INITIALIZER, init);
+	}
+	init->type = ctx->type_vid;
+	addTail(list, expand2Statement(ctx, init, 0));
+}
+
+/** Expand the literal initializer of a dictionary, the entries are parsed the same way as the values of an enumeration:
+ * int d[string] = {a: 3, "b": 1, c}; => {
+ *   d.keys[0] = "a"; d.values[0] = 3;
+ *   d.keys[1] = "b"; d.values[1] = 1;
+ *   d.keys[2] = "c"; d.values[2] = 2;
+ *   d = {values: d.values, length: 3, keys: d.keys};
+ * }
+ * the hidden arrays of the keys and values are appended to the storage of the variable.
+ */
+static astn expandInitializerDict(ccContext ctx, astn variable, astn initializer, astn list) {
+	symn type = variable->type;
+	symn valueType = dictValueType(type);
+	symn keyType = dictKeyType(type);
+	symn ref = linkOf(variable, 0);
+	astn entries = initializer->stmt.stmt;
+
+	if (variable->kind != TOKEN_var || ref == NULL || !isVariable(ref) || (isMember(ref) && !isStatic(ref)) || valueType == NULL || keyType == NULL) {
+		// non-static members can not expand their size
+		error(ctx->rt, variable->file, variable->line, ERR_INVALID_INITIALIZER, variable);
+		return NULL;
+	}
+	if (initializer->stmt.init != NULL) {
+		error(ctx->rt, variable->file, variable->line, ERR_INVALID_DICT_SPREAD);
+		return initializer;
+	}
+	if (initializer == list) {
+		// the literal is replaced with the statements of the initialization
+		initializer->lst.head = initializer->lst.tail = NULL;
+	}
+
+	size_t length = 0;
+	for (astn prop = entries; prop != NULL; prop = prop->next) {
+		length += 1;
+	}
+
+	symn valuesRef = type->fields;
+	symn lengthRef = valuesRef->next;
+	symn keysRef = lengthRef->next;
+	astn lengthNode = castTo(ctx, intNode(ctx, length), ctx->type_int);
+	lengthNode->file = initializer->file;
+	lengthNode->line = initializer->line;
+	if (length == 0) {
+		// empty dictionary: `{}`
+		astn noValues = lnkNode(ctx, ctx->null_ref);
+		astn noKeys = lnkNode(ctx, ctx->null_ref);
+		noValues->file = noKeys->file = initializer->file;
+		noValues->line = noKeys->line = initializer->line;
+		dictInitMember(ctx, list, dictMemberNode(ctx, ref, valuesRef, 0), noValues);
+		dictInitMember(ctx, list, dictMemberNode(ctx, ref, lengthRef, 0), lengthNode);
+		dictInitMember(ctx, list, dictMemberNode(ctx, ref, keysRef, 0), noKeys);
+		return list;
+	}
+
+	symn values = dictBackingArray(ctx, ref, "values", valueType, length);
+	symn keys = dictBackingArray(ctx, ref, "keys", keyType, length);
+	dictInitMember(ctx, list, dictMemberNode(ctx, ref, valuesRef, 0), dictMemberNode(ctx, ref, values, 1));
+	dictInitMember(ctx, list, dictMemberNode(ctx, ref, lengthRef, 0), lengthNode);
+	dictInitMember(ctx, list, dictMemberNode(ctx, ref, keysRef, 0), dictMemberNode(ctx, ref, keys, 1));
+
+	int byName = isStringType(keyType);
+	int implicitValues = 0;
+	switch (castOf(valueType)) {
+		default:
+			break;
+
+		case CAST_i32:
+		case CAST_u32:
+		case CAST_i64:
+		case CAST_u64:
+			// values can be omitted, as in case of enumerations: `int weekdays[string] = {mon, tue, wed};`
+			implicitValues = byName && isTypename(valueType) && !isEnumType(valueType);
+			break;
+	}
+
+	astn done = NULL;	// keys of the previous entries, to detect duplicates
+	int64_t nextValue = 0;
+	int64_t index = 0;
+	astn next = NULL;
+	for (astn prop = entries; prop != NULL; prop = next, index += 1) {
+		next = prop->next;
+		prop->next = NULL;
+
+		astn key = prop->kind == INIT_set ? prop->op.lhso : prop;
+		astn value = prop->kind == INIT_set ? prop->op.rhso : NULL;
+		if (key == NULL || (key->kind != TOKEN_var && key->kind != TOKEN_val)) {
+			// positional values are not allowed: `{1 + 2, 3}`
+			error(ctx->rt, prop->file, prop->line, ERR_INVALID_DICT_KEY, prop);
+			continue;
+		}
+
+		struct astNode keyValue = {0};
+		if (byName) {
+			if (key->kind == TOKEN_var) {
+				// identifier used as key: `{name: value}` => `{"name": value}`
+				astn name = strNode(ctx, key->id.name);
+				name->file = key->file;
+				name->line = key->line;
+				key = name;
+			}
+			else if (key->type != ctx->type_str) {
+				error(ctx->rt, key->file, key->line, ERR_INVALID_DICT_KEY, key);
+				continue;
+			}
+		}
+		else {
+			// literal or constant: `{404: "not found", Status.ok: "ok"}`
+			if (value == NULL || typeCheck(ctx, NULL, key, 1) == NULL || !canAssign(ctx, keyType, key, 0)) {
+				error(ctx->rt, key->file, key->line, ERR_INVALID_DICT_KEY, key);
+				continue;
+			}
+			ccKind keyCast = eval(ctx, &keyValue, key);
+			if (keyCast != CAST_i64 && keyCast != CAST_bit) {
+				error(ctx->rt, key->file, key->line, ERR_INVALID_DICT_KEY, key);
+				continue;
+			}
+		}
+		for (astn prev = done; prev != NULL; prev = prev->next) {
+			int same = byName ? strcmp(prev->id.name, key->id.name) == 0 : intValue(prev) == intValue(&keyValue);
+			if (same) {
+				error(ctx->rt, key->file, key->line, ERR_DUPLICATE_DICT_KEY, key);
+				break;
+			}
+		}
+		astn seen = byName ? strNode(ctx, key->id.name) : intNode(ctx, intValue(&keyValue));
+		seen->next = done;
+		done = seen;
+
+		if (value == NULL) {
+			if (!implicitValues) {
+				error(ctx->rt, key->file, key->line, ERR_INVALID_DICT_VALUE, key);
+				continue;
+			}
+			// the value continues from the previous one
+			value = intNode(ctx, nextValue);
+			value->file = key->file;
+			value->line = key->line;
+		}
+		else if (implicitValues && value->kind != STMT_beg) {
+			struct astNode temp = {0};
+			if (typeCheck(ctx, NULL, value, 0) != NULL && eval(ctx, &temp, value) == CAST_i64) {
+				nextValue = intValue(&temp);
+			}
+		}
+		nextValue += 1;
+
+		// keys[index] := key;
+		astn keyIndex = intNode(ctx, index);
+		astn keyElement = opNode(ctx, NULL, OPER_idx, dictMemberNode(ctx, ref, keys, 1), keyIndex);
+		keyIndex->file = keyElement->file = key->file;
+		keyIndex->line = keyElement->line = key->line;
+		dictInitMember(ctx, list, keyElement, key);
+
+		// values[index] := value;
+		astn valueIndex = intNode(ctx, index);
+		astn valueElement = opNode(ctx, NULL, OPER_idx, dictMemberNode(ctx, ref, values, 1), valueIndex);
+		valueIndex->file = valueElement->file = key->file;
+		valueIndex->line = valueElement->line = key->line;
+		if (value->kind == STMT_beg) {
+			// record value: `{origin: {x: 0, y: 0}}`
+			if (typeCheck(ctx, NULL, valueElement, 1) != NULL) {
+				expandInitializerObj(ctx, valueElement, value, list);
+			}
+		}
+		else {
+			dictInitMember(ctx, list, valueElement, value);
+		}
+	}
+	return list;
+}
+
 /// Expand the initializer of a member into its own block appended to the list:
 /// the expansion may prepend statements, which must not run before the allocation of an object.
 static void expandInitializerMember(ccContext ctx, astn member, astn initializer, astn list) {
@@ -488,6 +728,10 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 		// todo: HACK: type of variable may differ from the initializer type, use initializer type (stronger):
 		// View views[] = { Button {...}, ... }
 		variable->type = initializer->type;
+	}
+	if (variable->type != NULL && isDictType(variable->type)) {
+		// dictionary: `int d[string] = {key: value, ...}`
+		return expandInitializerDict(ctx, variable, initializer, list);
 	}
 
 	// decode the spread base: {...?}, {...0}, {...instance}, {...{element}}, {...(int i) {...}}
@@ -1229,7 +1473,7 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 /** Expand literal initializer to initializer statement
  * complex c = {re: 5, im: 6}; => { c.re = 5; c.im = 6; };
  * int ar[3] = {1, 2, 3}; => { ar[0] = 1; ar[1] = 2; ar[2] = 3; };
- * TODO: int ar[string] = {a: 3, "b": 1}; => { ar["a"] = 3; ar["b"] = 1; };
+ * int ar[string] = {a: 3, "b": 1}; => see expandInitializerDict
  */
 static astn expandInitializer(ccContext ctx, symn variable, astn initializer) {
 	dieif(initializer->kind != STMT_beg, ERR_INTERNAL_ERROR);
@@ -1999,9 +2243,12 @@ static astn declaration(ccContext ctx, ccKind attr, astn *args, const char* doc)
 	// parse array dimensions in C order: `int a[2][3]` is an array of 2 elements of type `int[3]`
 	ccKind cast = refCast(type);
 	symn dimensions = NULL;	// parsed dimensions in reverse order, chained using the type field
+	symn dictKey = NULL;	// type of the keys of a dictionary: `int a[string]`
+	int dimensionCount = 0;
 	while (skipToken(ctx, OPER_idx, 0)) {		// int a[...][][]...
 		symn arr = newSymn(ctx, KIND_typ);
 		ccKind arrCast;
+		dimensionCount += 1;
 		if (peekToken(ctx, RIGHT_sqr) != NULL) {
 			// dynamic-size array: `int a[]`
 			addLength(ctx, arr, NULL);
@@ -2015,9 +2262,8 @@ static astn declaration(ccContext ctx, ccKind attr, astn *args, const char* doc)
 		}
 		else {
 			// TODO: dynamic allocated array: `int a[n]`
-			// TODO: associative array: `int a[string]`
-			// TODO: sparse array: `int a[int]`
 			// fixed-size array: `int a[42]`
+			// dictionary: `int a[string]`, `string a[int]`
 			int64_t length = -1;
 			const char *file = ctx->file;
 			int line = ctx->line;
@@ -2026,12 +2272,27 @@ static astn declaration(ccContext ctx, ccKind attr, astn *args, const char* doc)
 				len->type = typeCheck(ctx, NULL, len, 1);
 				line = len->line;
 				file = len->file;
-				if (eval(ctx, len, len)) {
+				symn keyType = len->type != NULL && isTypeExpr(len) ? linkOf(len, 1) : NULL;
+				if (keyType != NULL && isTypename(keyType)) {
+					// the type of the dictionary is created when the type of the values is known
+					if (!isDictKeyType(keyType)) {
+						error(ctx->rt, file, line, ERR_INVALID_DICT_KEY_TYPE, len);
+					}
+					dictKey = keyType;
+					skipToken(ctx, RIGHT_sqr, 1);
+					continue;
+				}
+				if (len->type != NULL && eval(ctx, len, len)) {
 					length = intValue(len);
 				}
 			}
 			if (length <= 0) {
 				error(ctx->rt, file, line, ERR_INVALID_ARRAY_LENGTH, len);
+				if (len == NULL || len->type == NULL) {
+					// the length can not be type checked: `int a[undefined]`
+					len = intNode(ctx, 1);
+					length = 1;
+				}
 			}
 			addLength(ctx, arr, len);
 			// the size is known only after the element type is linked
@@ -2060,6 +2321,15 @@ static astn declaration(ccContext ctx, ccKind attr, astn *args, const char* doc)
 		}
 		arr->type = type;
 		type = arr;
+	}
+
+	if (dictKey != NULL) {
+		// dictionary: a record with the references to the values and the keys
+		if (dimensionCount > 1) {
+			error(ctx->rt, tag->file, tag->line, ERR_INVALID_DICT_DIMENSION, tag);
+		}
+		type = newDictType(ctx, type, dictKey);
+		cast = refCast(type);
 	}
 
 	if (isArrayType(type)) {
@@ -2207,12 +2477,10 @@ static astn declaration(ccContext ctx, ccKind attr, astn *args, const char* doc)
 			}
 		}
 		else if (init->type != ctx->emit_opc) {
-			if (isOptional(def)) {
+			if (isOptional(def) && !isArrayType(def->type)) {
 				// optional target receives null if the name is not found: `Enum value? = Enum[name];`
-				astn required = enumLookupRequired(ctx, init);
-				if (required != NULL) {
-					required->cInt = 0;
-				}
+				// arrays are always optional, but their elements are copied: `string value = dictionary[key];`
+				optionalLookup(ctx, init);
 			}
 			if (!canAssign(ctx, def, init, ATTR_mut | ATTR_opt)) {
 				if (!canAssign(ctx, def, init, 0)) {
@@ -2223,9 +2491,14 @@ static astn declaration(ccContext ctx, ccKind attr, astn *args, const char* doc)
 					error(ctx->rt, init->file, init->line, ERR_INVALID_MUTABLE_REF, init);
 				}
 				else {
-					raise(ctx->rt, raiseWInit, init->file, init->line, ERR_INVALID_INITIALIZER, init);
+					// optional value assigned to a non-optional reference: `int a& = null;`
+					raise(ctx->rt, ctx->errOptionalAssign ? raiseError : raiseWInit, init->file, init->line, ERR_INVALID_INITIALIZER, init);
 				}
 			}
+		}
+		if (canAssign(ctx, def, init, 0) && !canAssign(ctx, def, init, ATTR_stat)) {
+			// float64 x& = pointer;
+			raise(ctx->rt, raiseWInit, init->file, init->line, WARN_UNTYPED_POINTER, init, def);
 		}
 		def->init = init;
 	}
@@ -2805,6 +3078,23 @@ static astn declare_enum(ccContext ctx, const char* doc) {
 
 	if (values != NULL) {
 		initEnumTable(ctx, values, valuesInit);
+	}
+	if (values != NULL && type != NULL && ctx->type_string != NULL) {
+		// static table of the names, an enumeration is a dictionary: `base values[string] = Enum;`
+		symn names = declareEnumTable(ctx, ast, tag_enum_names, ctx->type_string, length);
+		astn namesInit = newAstn(ctx, STMT_beg);
+		namesInit->file = ast->file;
+		namesInit->line = ast->line;
+		for (astn prop = ast->stmt.stmt; prop != NULL; prop = prop->next) {
+			astn id = prop->kind == INIT_set ? prop->op.lhso : prop;
+			if (id == NULL || id->kind != TOKEN_var) {
+				continue;
+			}
+			addEnumValue(namesInit, strNode(ctx, id->id.name), id);
+		}
+		if (names != NULL) {
+			initEnumTable(ctx, names, namesInit);
+		}
 	}
 
 	if (type != NULL) {

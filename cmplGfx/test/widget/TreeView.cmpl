@@ -2,7 +2,7 @@
 
 struct TreeView: Layout {
 	static TreeView collapsed(TreeView this, bool value) {
-		Switch node = this.getView(0).as(Switch);
+		Switch node? = this.getView(0).as(Switch);
 		if (node != null) {
 			node.selected = value ? 0 : 1;
 		}
@@ -19,7 +19,7 @@ TreeView TreeView(char text[], View items...) {
 		return true;
 	}
 	static bool onMeasure(Layout this, Rect rect&) {
-		if (Switch switch = this.data.as(Switch)) {
+		if (Switch switch? = this.data.as(Switch)) {
 			if (switch.selected == 0) {
 				rect.x1 = rect.x0;
 				rect.y1 = rect.y0;

@@ -146,7 +146,7 @@ struct TestImage: Evaluator {
 		// check the token first, as the runtime type check is much more expensive
 		Lexer.Token token = node.token;
 		if (token == Lexer.Token.Value || token == Lexer.Token.Fun || token == Lexer.Token.Set) {
-			if (OptimizedNode optimized = node.as(OptimizedNode)) {
+			if (OptimizedNode optimized? = node.as(OptimizedNode)) {
 				return optimized.getValue(optimized);
 			}
 		}
