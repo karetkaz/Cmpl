@@ -192,7 +192,7 @@ struct TestEvaluator: EvaluatorMath {
 		if (arguments != null && arguments.text.equals("vec")) {
 			this.append(arguments.text);
 			this.append(" ");
-			return this.onFunction(this, function, vec);
+			return this.onFunction(function, vec);
 		}
 		return Evaluator.onFunction(this, function, arguments);
 	}

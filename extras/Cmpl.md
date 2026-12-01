@@ -1187,6 +1187,15 @@ Every forward declared function is converted to a function reference (which can 
 Function references can be initialized to point to a function.
 If a function's parameter is a function, it is converted to a function reference.
 
+### Expanded functions
+Invoking a function is replaced by the returned expression if the first statement to be executed is a `return`:
+- the function contains a single return statement: `int sqr(int x) { return x * x; }`
+- the function starts with a return in the selected branch of a static if: `static if (preferNativeCalls) { return sin.native(x); }`
+
+The arguments are still evaluated exactly once, in the order of the parameters.
+Recursive functions, forward declared functions and function references are invoked.
+The expansion can be disabled with the `-X-inline` command line option, for debugging and profiling.
+
 **Example**
 
 ```cmpl
@@ -1513,6 +1522,15 @@ float64 declEnumHalfOf2 = declEnumScaleFn(2.);
 assertEq(1., declEnumHalfOf2);
 // DeclEnumScale declEnumBadScale = declEnumHalf;           // error: enum variable can be assigned only from a value of the enumeration
 
+// a function value looked up by a name computed at runtime
+char declEnumTwiceName[] = "Twice";
+DeclEnumScale declEnumScaleByName = DeclEnumScale[declEnumTwiceName];
+float64 declEnumTwiceOf4 = declEnumScaleByName(4.);
+assertEq(8., declEnumTwiceOf4);
+if (DeclEnumScale declEnumNoScale? = DeclEnumScale[declEnumMovedName]) {
+	assert(false);
+}
+
 // an anonymous enumeration exposes its values to the declaring scope directly,
 // without creating a new enumeration type
 enum: int32 {
@@ -1556,6 +1574,12 @@ assert(declEnumShape == DeclEnumShapes[1]);
 if (DeclEnumBox declEnumBox? = object.as(declEnumShape, DeclEnumBox)) {
 	assertEq(20, declEnumBox.height);
 }
+char declEnumBoxName[] = "Box";
+DeclEnumShapes declEnumShapeByName = DeclEnumShapes[declEnumBoxName];
+assert(declEnumShapeByName == DeclEnumShapes.Box);
+if (DeclEnumShapes declEnumNoShape? = DeclEnumShapes[declEnumMovedName]) {
+	assert(false);
+}
 DeclEnumShape declEnumShapes[] = DeclEnumShapes;         // a slice of references to the values
 assertEq(3, declEnumShapes[0].sides);
 // declEnumShape.sides = 5;                 // error: values of an enumeration are constants
@@ -1590,9 +1614,11 @@ assert(easingFunc(.5) < 1 && easingFunc(.5) > 0);
 A dictionary maps keys of one type to values of another type: `ValueType name[KeyType] = {key: value, ...};`.
 - The type of the keys can be `string`, an integer type (including `char` and `bool`), or an enumeration of integers.
 - The keys are fixed by the initializer: values can be read and changed, but keys can not be added or removed.
-- The keys and the values are stored in two tables, in the order of the declaration.
-- A dictionary is a value containing the references to these tables: assigning it, or passing it
-  as an argument does not copy the keys and the values.
+- The values and the keys are stored in one block, in the order of the declaration: the values first, then the keys.
+- A dictionary is an array whose elements are found by key: a slice of its values, knowing in addition
+  that the keys are stored after the values. Assigning it, or passing it as an argument does not copy the keys and the values.
+- As in case of slices: `null` is an empty dictionary, and the values can be changed through a parameter
+  only if it is passed by reference: `void reset(int32 values&[string])`.
 - Declaring a dictionary of fixed size arrays, or an array of dictionaries is not supported.
 
 ### Dictionary literals
@@ -1659,6 +1685,9 @@ float64 declDictValues[] = declDictConstants;
 assertEq(3, declDictValues.length);
 assert(declDictValues[1] == 2.7182);
 
+int32 declDictDayValues[] = { 0, 1, 10, 11 };
+// int32 declDictFromSlice[string] = declDictDayValues;   // error: a slice of values has no keys
+
 // integer values of string keys are numbered like the values of an enumeration
 int32 declDictDays[string] = { mon, tue, wed: 10, thu };
 assertEq(0, declDictDays["mon"]);
@@ -1675,6 +1704,11 @@ int32 declDictCode = 404;
 string declDictMessage = declDictStatus[declDictCode];
 assertEq(9, declDictMessage.length);
 assert(declDictMessage[0] == 'n');
+
+// the keys can be wider than the values
+int8 declDictSmall[int64] = { 1: 10, 2000000000000: 20, 3: 30 };
+assertEq(20, declDictSmall[2000000000000]);
+assertEq(30, declDictSmall[3]);
 
 // the values can be records, initialized with literals
 struct DeclDictPoint {
@@ -1701,6 +1735,25 @@ assertEq(15, declDictSum(declDictDays));
 // an empty dictionary
 int32 declDictEmpty[string] = {};
 assertEq(0, declDictEmpty.length);
+int32 declDictNull[string] = null;
+assertEq(0, declDictNull.length);
+if (int32 declDictNothing? = declDictNull["mon"]) {
+	assert(false);
+}
+
+// a dictionary can be passed as the slice of its values
+int32 declDictFirst(int32 values[]) {
+	return values[0];
+}
+assertEq(4, declDictFirst(declDictDays));
+
+// the values can be changed through a parameter passed by reference
+void declDictReset(int32 values&[string]) {
+	values["mon"] = 0;
+}
+declDictReset(declDictDays);
+assertEq(0, declDictDays["mon"]);
+// void declDictResetBad(int32 values[string]) { values["mon"] = 0; }   // error: constants can not be assigned
 
 // an immutable dictionary with constant values is initialized by the compiler
 static int32 declDictPrimes![string] = { two: 2, three: 3, five: 5 };
@@ -1720,6 +1773,15 @@ if (int32 declDictPink? = declDictColors["Pink"]) {
 	assert(false);
 }
 // declDictColors["Red"] = 0;               // runtime error: invalid memory access
+
+// the values of a record enumeration
+enum DeclDictCorner: DeclDictPoint {
+	TopLeft: { x: 0, y: 0 },
+	BottomRight: { x: 640, y: 480 },
+}
+DeclDictPoint declDictCorners[string] = DeclDictCorner;
+assertEq(2, declDictCorners.length);
+assertEq(480, declDictCorners["BottomRight"].y);
 // int64 declDictWide[string] = DeclDictColor;   // error: the values must have the base type of the enumeration
 // int32 declDictIndex[int32] = DeclDictColor;   // error: the keys must be strings
 ```

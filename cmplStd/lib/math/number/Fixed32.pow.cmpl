@@ -39,8 +39,7 @@ static Fixed32 log2(Fixed32 x) {
 	static uint32 tbl_log2![259] = {
 		// log2(x + 1), x : [0, 1), x = float64.log2(index / 256. + 1) << 31
 		...!(int i) {
-			static float64 max! = float64.exp2(31);
-			return uint64(max * float64.log2(i / 256. + 1));
+			return uint64(float64.ldexp(float64.log2(i / 256. + 1), 31));
 		}
 	};
 	// for very small x, the result may overflow(a large negative number)
@@ -124,8 +123,7 @@ static Fixed32 exp2(Fixed32 x) {
 	static uint32 tbl_exp2![259] = {
 		// (2 ** x), x : [0, 1), x = (float64.exp2(i / 256.) - 1) << 31
 		...!(int i) {
-			static float64 max! = float64.exp2(31);
-			return uint64(max * (float64.exp2(i / 256.) - 1));
+			return uint64(float64.ldexp(float64.exp2(i / 256.) - 1, 31));
 		}
 	};
 	static int32 underflow_exp = -mul_30u(precision, 1 << 30);

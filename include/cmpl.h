@@ -93,7 +93,11 @@ typedef enum {
 	nativeCallError,
 } vmError;
 
-/// Symbol node kind and modifiers
+/**
+ * Symbol node kind and modifiers.
+ * The cast is the class of a type; variables, functions and aliases store the cast of their type.
+ * Being a reference is a separate attribute: ATTR_ref.
+ */
 typedef enum {
 	CAST_any   = 0x0000,        // error
 	CAST_vid   = 0x0001,        // void
@@ -109,7 +113,7 @@ typedef enum {
 	CAST_obj   = 0x000b,        // object, reference counted, garbage collected
 	CAST_var   = 0x000c,        // variant: a pair of {type, data}
 	CAST_arr   = 0x000d,        // array: a pair of {size, data}
-	CAST_map   = 0x000e,        // dictionary
+	//CAST_map = 0x000e,        // unused: a dictionary is an array with keys, see isDictType
 	CAST_enm   = 0x000f,        // enumeration
 
 	KIND_def   = 0x0000,        // alias (/ error at runtime)
@@ -123,9 +127,9 @@ typedef enum {
 	//ATTR_ctv = 0x0080,        // Contravariant - can assign to supertypes: string s = (object) o;
 	//ATTR_biv = 0x00c0,        // Bivariant - can assign to anything in the hierarchy tree
 
-
 	// variables should be pure by default (value, constant, immutable) should not change after initialization, no side effect for function
-	ATTR_mut   = 0x0200,        // `mutable` (variable): int var = 0; var += 2; (function): not pure, declare pure with: int sqr!(int x) { return x * x; }
+	ATTR_mut   = 0x0100,        // `mutable` (variable): int var = 0; var += 2; (function): not pure, declare pure with: int sqr!(int x) { return x * x; }
+	ATTR_ref   = 0x0200,        // `reference` (indirect): (type): pointer, function, object; (variable): its type is a reference, or holds the address of a value: int a&; int b?;
 	ATTR_opt   = 0x0400,        // `optional` (pass by reference): int nullable? = null;
 
 	ATTR_stat  = 0x0800,        // static attribute (not dynamic, usually computed at compile time)
@@ -133,11 +137,6 @@ typedef enum {
 	MASK_cast  = 0x000f,
 	MASK_kind  = 0x0030,
 	MASK_attr  = 0x0f00,
-
-	// todo: remove
-	ARGS_inln  = 0x1000,            // inline argument
-	ARGS_varg  = 0x2000,            // variable argument
-	ARGS_this  = 0x4000,            // first argument is this (used at lookup)
 } ccKind;
 
 /// Symbol node: types, variables and functions
@@ -183,6 +182,7 @@ struct rtContextRec {
 	unsigned foldInstr2: 1;  // fold mul, div, mod expressions to bitwise when possible: x * 4 => x << 2
 	unsigned foldMemory: 1; // replace `load address`, `load indirect` with `dup`, `set`, `load` or `store` instruction
 	unsigned foldAssign: 1; // replace `dup x`, `set y` instructions with `move x, y` instruction
+	unsigned foldInline: 1; // expand functions returning an expression at the call site: `int sqr(int x) { return x * x; }`
 	unsigned checkBounds: 1;  // check for array index out of bound errors
 
 	int32_t errors;         // error count
@@ -334,6 +334,7 @@ struct nfcArgs {
 	};
 };
 
+/// The cast stored in the symbol: the class of a type; for variables and aliases the class of their type.
 static inline ccKind castOf(symn sym) {
 	return sym->kind & MASK_cast;
 }
@@ -366,27 +367,12 @@ static inline int isPure(symn sym) {
 static inline int isOptional(symn sym) {
 	return (sym->kind & ATTR_opt) != 0;
 }
-static inline int isIndirect(symn sym) {
-	switch (castOf(sym)) {
-		case CAST_ptr:
-			return CAST_ptr;
-
-		case CAST_obj:
-			return CAST_obj;
-
-		case CAST_enm:
-			if (isTypename(sym) && sym->type != NULL) {
-				if (castOf(sym->type) == CAST_val) {
-					// values of a record enumeration are references to the elements of the values table
-					return CAST_ptr;
-				}
-				return isIndirect(sym->type);
-			}
-			return 0;
-
-		default:
-			return 0;
+/// returns 0 if it is not a reference, otherwise the cast of the symbol.
+static inline ccKind isIndirect(symn sym) {
+	if ((sym->kind & ATTR_ref) == 0) {
+		return CAST_any;
 	}
+	return castOf(sym);
 }
 
 static inline int isEnumType(symn sym) {
@@ -400,23 +386,31 @@ static inline int isObjectType(symn sym) {
 static inline int isArrayType(symn sym) {
 	return (sym->kind & (MASK_kind | MASK_cast)) == (KIND_typ | CAST_arr);
 }
-static inline int isUnknownSizeArray(symn sym) {
-	if (!isArrayType(sym)) {
-		return 0;
-	}
-	return sym->fields == NULL;
-}
-static inline int isDynamicSizeArray(symn sym) {
-	if (!isArrayType(sym)) {
-		return 0;
-	}
-	return sym->fields != NULL && !isStatic(sym->fields);
-}
 static inline int isFixedSizeArray(symn sym) {
 	if (!isArrayType(sym)) {
 		return 0;
 	}
 	return sym->fields != NULL && isStatic(sym->fields);
+}
+static inline int isDynamicSizeArray(symn sym) {
+	/// slice: `int a[]`, the only field is the length
+	if (!isArrayType(sym)) {
+		return 0;
+	}
+	return sym->fields != NULL && !isStatic(sym->fields) && sym->fields->next == NULL;
+}
+static inline int isAssociativeArray(symn sym) {
+	/// dictionary: `int a[string]`, a slice of the values followed by the keys; the length is followed by the type of the keys
+	if (!isArrayType(sym)) {
+		return 0;
+	}
+	return sym->fields != NULL && !isStatic(sym->fields) && sym->fields->next != NULL;
+}
+static inline int isUnknownSizeArray(symn sym) {
+	if (!isArrayType(sym)) {
+		return 0;
+	}
+	return sym->fields == NULL;
 }
 
 /**

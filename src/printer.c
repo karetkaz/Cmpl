@@ -826,12 +826,18 @@ void printSym(FILE *out, const char **esc, symn sym, dmpMode mode, int indent) {
 		}
 	}
 
-	if (isDictType(sym)) {
+	if (isAssociativeArray(sym)) {
 		// dictionary: `Value[Key]`
 		printSym(out, esc, dictValueType(sym), mode & (prSymQual | prOneLine), 0);
 		printFmt(out, esc, "[");
 		printSym(out, esc, dictKeyType(sym), mode & (prSymQual | prOneLine), 0);
 		printFmt(out, esc, "]");
+		return;
+	}
+
+	if (isArrayType(sym) && sym->name == type_name_varg) {
+		// variable arguments are collected into a slice: `variant values...`
+		printArray(out, esc, sym, mode);
 		return;
 	}
 
@@ -1720,14 +1726,16 @@ static void printValue(FILE *out, const char **esc, rtContext ctx, symn var, vmV
 	else if (indent > maxLogItems) {
 		printFmt(out, esc, "...");
 	}
-	else if (typCast == CAST_enm && typ->type->params != NULL) {
-		// the value of a function enumeration is the function
-		size_t offs = vmOffset(ctx, data);
-		symn sym = rtLookup(ctx, offs, 0);
-		printOfs(out, esc, ctx, sym, offs, (mode | prSymQual) & ~prSymType);
-	}
 	else if (typCast == CAST_enm) {
-		printValue(out, esc, ctx, typ->type, val, &node, mode & ~(prSymQual | prSymType), -indent);
+		if (typ->type->params != NULL) {
+			// the value of a function enumeration is the function
+			size_t offs = vmOffset(ctx, data);
+			symn sym = rtLookup(ctx, offs, 0);
+			printOfs(out, esc, ctx, sym, offs, (mode | prSymQual) & ~prSymType);
+		} else {
+			vmValue *value = isObjectType(typ->type) ? (vmValue *) data : val;
+			printValue(out, esc, ctx, typ->type, value, &node, mode & ~(prSymQual | prSymType), -indent);
+		}
 	}
 	else if (typCast == CAST_var) {
 		char *varData = vmPointer(ctx, val->ref);
@@ -1744,14 +1752,15 @@ static void printValue(FILE *out, const char **esc, rtContext ctx, symn var, vmV
 			printValue(out, esc, ctx, varType, (vmValue *) varData, &node, mode & ~(prSymQual | prSymType), -indent);
 		}
 	}
-	else if (isDictType(typ)) {
-		// dictionary: {values, length, keys}
+	else if (isAssociativeArray(typ)) {
+		// dictionary: {data, length}, the keys are stored after the values
 		symn valueType = dictValueType(typ);
 		symn keyType = dictKeyType(typ);
 		vmOffs *dict = (vmOffs *) data;
 		char *values = vmPointer(ctx, dict[0]);
-		char *keys = vmPointer(ctx, dict[2]);
-		size_t length = values != NULL && keys != NULL ? dict[1] : 0;
+		size_t length = values != NULL ? dict[1] : 0;
+		size_t valueStep = valueType == NULL ? 0 : isFixedSizeArray(valueType) ? valueType->size : refSize(valueType);
+		char *keys = values == NULL ? NULL : values + dictKeysOffset(length * valueStep);
 		if (valueType == NULL || keyType == NULL || (length > 0 && (!isValidOffset(ctx, values) || !isValidOffset(ctx, keys)))) {
 			printFmt(out, esc, "BadRef");
 		}
@@ -1759,7 +1768,6 @@ static void printValue(FILE *out, const char **esc, rtContext ctx, symn var, vmV
 			printFmt(out, esc, "...");
 		}
 		else {
-			size_t valueStep = isFixedSizeArray(valueType) ? valueType->size : refSize(valueType);
 			size_t keyStep = refSize(keyType);
 			printFmt(out, esc, "[%d] {", length);
 			for (size_t idx = 0; idx < length; idx += 1) {

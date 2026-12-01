@@ -332,7 +332,7 @@ struct View: object {
 		else if (this.parent.style != pointer(style)) {
 			offs.fillRect(rect, style.backgroundColor);
 		}
-		this.onDraw(this, offs, rect);
+		this.onDraw(offs, rect);
 		if (state & State.pressed) {
 			offs.drawRect(rect, style.valueColor);
 		}
@@ -574,7 +574,7 @@ struct Layout: View {
 		View.onCreate(this, parent);
 		for (int i = 0; i < this.itemCount; i += 1) {
 			View view = this.items[i].view;
-			view.onCreate(view, this);
+			view.onCreate(this);
 		}
 	}
 
@@ -582,7 +582,7 @@ struct Layout: View {
 		// destroy views and free up allocations
 		for (int i = 0; i < this.itemCount; i += 1) {
 			View view = this.items[i].view;
-			view.onDestroy(view);
+			view.onDestroy();
 			view.destroy();
 		}
 		pointer.alloc(this.items, 0);
@@ -608,7 +608,7 @@ struct Layout: View {
 		}
 
 		View view = this.items[idx].view;
-		result = view.onKeyEvent(view, event);
+		result = view.onKeyEvent(event);
 		if (result == State.handled) {
 			this.clearState(State.pressed);
 			return result;
@@ -689,7 +689,7 @@ struct Layout: View {
 			return result;
 		}
 
-		State state = view.onTouchEvent(view, item.rect, event);
+		State state = view.onTouchEvent(item.rect, event);
 		if (state != State.ignored) {
 			// event processed by the view
 			result = state;
@@ -742,7 +742,7 @@ struct Layout: View {
 			View view = item.view;
 			rect.x0 = rect.x1 = 0;
 			rect.y0 = rect.y1 = 0;
-			if (view.onMeasure(view, &rect)) {
+			if (view.onMeasure(&rect)) {
 				int32 width = rect.width();
 				int32 height = rect.height();
 				if (n >= N) {
@@ -859,7 +859,7 @@ struct Layout: View {
 
 				Style.align(r, &rect, align);
 				if (Layout layout? = view.as(Layout)) {
-					layout.onLayout(layout, &rect);
+					layout.onLayout(&rect);
 				}
 
 				r.translateX(rowSpacing);
@@ -944,7 +944,7 @@ struct Layout: View {
 
 				Style.align(r, &rect, align);
 				if (Layout layout? = view.as(Layout)) {
-					layout.onLayout(layout, &rect);
+					layout.onLayout(&rect);
 				}
 
 				r.translateY(colSpacing);
@@ -1000,7 +1000,7 @@ struct Layout: View {
 			View view& = item.view;
 			Style.align(measured, &rect, item.align);
 			if (Layout layout? = view.as(Layout)) {
-				layout.onLayout(layout, &rect);
+				layout.onLayout(&rect);
 			}
 		}
 		this.addPadding(&measured, 1);
@@ -1197,7 +1197,7 @@ struct Widget: Layout {
 	//       elements inside the layout must be placed to their position
 	bool onMeasure^(Widget this, Rect measured&) {
 		Layout.onMeasure(this, &measured);
-		this.onLayout(this, &measured);
+		this.onLayout(&measured);
 		return true;
 	}
 
@@ -1252,7 +1252,7 @@ void focus(View view) {
 
 	Rect rect = {};
 	// focus the first visible element from the layout
-	widget.onMeasure(widget, &rect);
+	widget.onMeasure(&rect);
 	widget.clearFocus();
 	widget.setFocused(view);
 	widget.focusNext(false);

@@ -254,7 +254,7 @@ static nfcArgs nfcArgNext(nfcArgs args) {
 	vmValue* value = (vmValue *) ((char *) args->ctx->argv + args->offset);
 
 	rtContext rt = args->ctx->rt;
-	switch (castOf(param)) {
+	switch (refCast(param)) {
 		default:
 			break;
 
@@ -354,6 +354,7 @@ rtContext rtInit(void *mem, size_t size) {
 	rt->foldInstr = 1;
 	rt->foldMemory = 1;
 	rt->foldAssign = 1;
+	rt->foldInline = 1;
 	rt->checkBounds = 1;
 	rt->freeMem = (unsigned) (mem == NULL);
 
@@ -453,7 +454,7 @@ size_t vmInit(rtContext ctx, vmError onHalt(nfcContext)) {
 				return 0;
 			}
 			memset(sym, 0, sizeof(struct symNode));
-			sym->kind = ATTR_stat | KIND_fun | CAST_ptr;
+			sym->kind = ATTR_stat | KIND_fun | ATTR_ref | CAST_ptr;
 			sym->offs = vmOffset(ctx, ctx->_beg);
 			sym->name = tag_name_main;
 			ctx->main = sym;

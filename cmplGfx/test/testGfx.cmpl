@@ -57,11 +57,11 @@ static int onEvent(int action, int button, int x, int y) {
 		char actionName[*];
 		int action = action;
 		int button = button;
-		char key = unicode;
+		char key;
 		int x = x;
 		int y = y;
 	}
-	Event event = { actionName: actionName };
+	Event event = { actionName: actionName, key: unicode };
 	debug("event", event);
 	if (action == Window.KEY_RELEASE && button == Window.KEY_CODE_ESC) {
 		return Window.quit();
@@ -124,8 +124,8 @@ static int onEvent(int action, int button, int x, int y) {
 		};
 		if (ui.parent() == null) {
 			image.fill(0);
-			ui.onCreate(ui, ui);
-			ui.onMeasure(ui, &rect);
+			ui.onCreate(ui);
+			ui.onMeasure(&rect);
 		}
 
 		if (action == Window.KEY_PRESS) {

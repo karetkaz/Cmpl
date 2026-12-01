@@ -368,6 +368,7 @@ struct userContextRec {
 	// optimizations
 	unsigned foldConstants:1;
 	unsigned foldInstruction:1;
+	unsigned inlineFunctions:1;
 	unsigned genStaticGlobals:1;
 	unsigned errPrivateAccess:1;
 	unsigned errUninitialized:1;
@@ -1433,7 +1434,7 @@ static void dumpApiText(userContext ctx, symn sym) {
 			printFmt(out, esc, " {\n");
 			dumpExtraData = 1;
 		}
-		printFmt(out, esc, "%I.kind: %K\n", indent, sym->kind);
+		printFmt(out, esc, "%I.kind: %K\n", indent, kindOf(sym));
 		printFmt(out, esc, "%I.base: `%T`\n", indent, sym->type);
 		printFmt(out, esc, "%I.size: %d\n", indent, sym->size);
 		if (!ctx->hideOffsets) {
@@ -1463,20 +1464,20 @@ static void dumpApiText(userContext ctx, symn sym) {
 			for (param = sym->fields; param; param = param->next) {
 				if (!ctx->hideOffsets) {
 					dmpMode ofsMode = isStatic(param) ? prAbsOffs : prRelOffs;
-					printFmt(out, esc, "%I.field %.T: %?T (size: %d, offs: %.*a, cast: %K)\n", indent, param, param->type, param->size, ofsMode, param->offs, param->kind);
+					printFmt(out, esc, "%I.field %.T: %?T (size: %d, offs: %.*a, cast: %K)\n", indent, param, param->type, param->size, ofsMode, param->offs, kindOf(param));
 				}
 				else {
-					printFmt(out, esc, "%I.field %.T: %?T (size: %d, cast: %K)\n", indent, param, param->type, param->size, param->kind);
+					printFmt(out, esc, "%I.field %.T: %?T (size: %d, cast: %K)\n", indent, param, param->type, param->size, kindOf(param));
 				}
 			}
 		}
 		for (param = sym->params; param; param = param->next) {
 			if (!ctx->hideOffsets) {
 				dmpMode ofsMode = isStatic(param) ? prAbsOffs : prRelOffs;
-				printFmt(out, esc, "%I.param %.T: %?T (size: %d, offs: %.*a, cast: %K)\n", indent, param, param->type, param->size, ofsMode, param->offs, param->kind);
+				printFmt(out, esc, "%I.param %.T: %?T (size: %d, offs: %.*a, cast: %K)\n", indent, param, param->type, param->size, ofsMode, param->offs, kindOf(param));
 			}
 			else {
-				printFmt(out, esc, "%I.param %.T: %?T (size: %d, cast: %K)\n", indent, param, param->type, param->size, param->kind);
+				printFmt(out, esc, "%I.param %.T: %?T (size: %d, cast: %K)\n", indent, param, param->type, param->size, kindOf(param));
 			}
 		}
 	}
@@ -1800,9 +1801,9 @@ static void dumpMdPlaceholder(userContext ctx, astn ast) {
 	}
 
 	if (len == 7 && strncmp(name, "example", len) == 0) {
-		// `*example:tail`: the rest of the file, `*example:<n>`: the next n lines
+		// `*example`: the rest of the file, `*example:<n>`: the next n lines
 		int count = 0;
-		if (arg != NULL && !strEquals(arg, "tail")) {
+		if (arg != NULL) {
 			count = atoi(arg);
 			if (count <= 0) {
 				return;
@@ -1843,7 +1844,7 @@ static void dumpMdPlaceholder(userContext ctx, astn ast) {
 /**
  * Dump the markdown documentation: the doc comments, which do not belong to a declaration
  * (see doc_tag_inline and doc_tag_statement), followed by the generated text of the
- * documentation placeholders: `inline "*example:tail";`, `inline "*library";`, ...
+ * documentation placeholders: `inline "*example";`, `inline "*library";`, ...
  * `inline "./file.cmpl";` preceded by `/// **Example**` uses the whole file as example.
  */
 static void dumpApiMarkdown(userContext ctx, symn sym) {
@@ -2298,6 +2299,7 @@ int main(int argc, char *argv[]) {
 	extra.dbgOnCaught = brkSkip;
 	extra.foldConstants = 1;
 	extra.foldInstruction = 1;
+	extra.inlineFunctions = 1;
 	extra.errPrivateAccess = 1;
 	extra.errUninitialized = 1;
 	extra.errOptionalAssign = 1;
@@ -2868,6 +2870,10 @@ int main(int argc, char *argv[]) {
 					extra.foldInstruction = on;
 					arg2 += 5;
 				}
+				else if (strBegins(arg2 + 1, "inline")) {
+					extra.inlineFunctions = on;
+					arg2 += 7;
+				}
 				else if (strBegins(arg2 + 1, "glob")) {
 					extra.genStaticGlobals = on;
 					arg2 += 5;
@@ -2980,6 +2986,9 @@ int main(int argc, char *argv[]) {
 	rt->foldInstr2 = extra.foldInstruction != 0;
 	rt->foldMemory = extra.foldInstruction != 0;
 	rt->foldAssign = extra.foldInstruction != 0;
+
+	// override expansion of functions returning an expression
+	rt->foldInline = extra.inlineFunctions != 0;
 
 	rt->checkBounds = extra.checkArrayBounds != 0;
 	initBuff(&extra.callStack, 32, sizeof(struct callStackItem));

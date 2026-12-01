@@ -42,8 +42,7 @@ struct Evaluator: object {
 			return 0;
 		}
 		int32 n = 1;
-		Parser.Node node = null;
-		for (node = arguments; node.token == Lexer.Token.Coma; n += 1) {
+		for (Parser.Node node&? = inline(arguments); node.token == Lexer.Token.Coma; n += 1) {
 			if (Lexer.Token.Coma.right2left) {
 				node = node.right;
 			} else {
@@ -64,15 +63,15 @@ struct Evaluator: object {
 
 	static int32 evaluateArguments(Evaluator this, float64 args&[], int32 pos, Parser.Node arguments) {
 		if (arguments.token != Lexer.Token.Coma) {
-			args[pos] = this.evaluate(this, arguments);
+			args[pos] = this.evaluate(arguments);
 			return pos;
 		}
 		if (Lexer.Token.Coma.right2left) {
 			evaluateArguments(this, &args, pos + 1, arguments.right);
-			args[pos] = this.evaluate(this, arguments.left);
+			args[pos] = this.evaluate(arguments.left);
 		} else {
 			pos = evaluateArguments(this, &args, pos, arguments.left) + 1;
-			args[pos] = this.evaluate(this, arguments.right);
+			args[pos] = this.evaluate(arguments.right);
 		}
 		return pos;
 	}
@@ -86,12 +85,12 @@ struct Evaluator: object {
 	 * @return value of the expression.
 	 */
 	float64 onArray(Evaluator this, char array[], Parser.Node subscript) {
-		float64 value = this.evaluate(this, subscript);
+		float64 value = this.evaluate(subscript);
 		int32 index = int32(value);
 		if (value != index) {
 			subscript.error("Invalid integer subscript");
 		}
-		return this.onArray(this, array, index);
+		return this.onArray(array, index);
 	}
 
 	/**
@@ -104,14 +103,14 @@ struct Evaluator: object {
 	 */
 	float64 onFunction(Evaluator this, char function[], Parser.Node arguments) {
 		if (arguments == null) {
-			return this.onFunction(this, function, EMPTY_ARGS[... 0]);
+			return this.onFunction(function, EMPTY_ARGS[... 0]);
 		}
 
+		float64 args[256] = {...?};
 		int32 count = countArgs(arguments);
-		float64 args[*] = pointer.alloc(null, count * sizeof(float64));
+		//assert(count < args.length, "to many args");
 		evaluateArguments(this, &args[... count], 0, arguments);
-		float64 result = this.onFunction(this, function, args[... count]);
-		pointer.alloc(args, 0);
+		float64 result = this.onFunction(function, args[... count]);
 		return result;
 	}
 
@@ -127,7 +126,7 @@ struct Evaluator: object {
 		Lexer.Token token = node.token;
 
 		if (token == Lexer.Token.Value) {
-			return this.onValue(this, node.text);
+			return this.onValue(node.text);
 		}
 
 		if (token == Lexer.Token.Fun) {
@@ -138,13 +137,13 @@ struct Evaluator: object {
 				}
 
 				// subexpression with parenthesis: `(3 + 2)`
-				return this.evaluate(this, node.right);
+				return this.evaluate(node.right);
 			}
 			if (node.left.token != Lexer.Token.Value) {
 				// invalid function name: `9()`
 				node.error("Invalid function call");
 			}
-			return this.onFunction(this, node.left.text, node.right);
+			return this.onFunction(node.left.text, node.right);
 		}
 
 		if (token == Lexer.Token.Idx) {
@@ -156,163 +155,163 @@ struct Evaluator: object {
 				// invalid array variable: `(9-8)[9]`
 				node.error("Invalid array subscript");
 			}
-			return this.onArray(this, node.left.text, node.right);
+			return this.onArray(node.left.text, node.right);
 		}
 
 		if (token == Lexer.Token.Pos) {
-			right = this.evaluate(this, node.right);
+			right = this.evaluate(node.right);
 			return +right;
 		}
 
 		if (token == Lexer.Token.Neg) {
-			right = this.evaluate(this, node.right);
+			right = this.evaluate(node.right);
 			return -right;
 		}
 
 		if (token == Lexer.Token.Cmt) {
-			right = this.evaluate(this, node.right);
+			right = this.evaluate(node.right);
 			return ~integer(node, right);
 		}
 
 		if (token == Lexer.Token.Not) {
-			right = this.evaluate(this, node.right);
+			right = this.evaluate(node.right);
 			return right == 0 ? 1 : 0;
 		}
 
 		if (token == Lexer.Token.Pow) {
-			left = this.evaluate(this, node.left);
-			right = this.evaluate(this, node.right);
+			left = this.evaluate(node.left);
+			right = this.evaluate(node.right);
 			return Float64.pow(left, right);
 		}
 
 		if (token == Lexer.Token.Mul) {
-			left = this.evaluate(this, node.left);
-			right = this.evaluate(this, node.right);
+			left = this.evaluate(node.left);
+			right = this.evaluate(node.right);
 			return left * right;
 		}
 
 		if (token == Lexer.Token.Div) {
-			left = this.evaluate(this, node.left);
-			right = this.evaluate(this, node.right);
+			left = this.evaluate(node.left);
+			right = this.evaluate(node.right);
 			return left / right;
 		}
 
 		if (token == Lexer.Token.Rem) {
-			left = this.evaluate(this, node.left);
-			right = this.evaluate(this, node.right);
+			left = this.evaluate(node.left);
+			right = this.evaluate(node.right);
 			return left % right;
 		}
 
 		if (token == Lexer.Token.Add) {
-			left = this.evaluate(this, node.left);
-			right = this.evaluate(this, node.right);
+			left = this.evaluate(node.left);
+			right = this.evaluate(node.right);
 			return left + right;
 		}
 
 		if (token == Lexer.Token.Sub) {
-			left = this.evaluate(this, node.left);
-			right = this.evaluate(this, node.right);
+			left = this.evaluate(node.left);
+			right = this.evaluate(node.right);
 			return left - right;
 		}
 
 		if (token == Lexer.Token.Shl) {
-			left = this.evaluate(this, node.left);
-			right = this.evaluate(this, node.right);
+			left = this.evaluate(node.left);
+			right = this.evaluate(node.right);
 			return integer(node, left) << integer(node, right);
 		}
 
 		if (token == Lexer.Token.Shr) {
-			left = this.evaluate(this, node.left);
-			right = this.evaluate(this, node.right);
+			left = this.evaluate(node.left);
+			right = this.evaluate(node.right);
 			return int64(uint64(integer(node, left)) >> integer(node, right));
 		}
 
 		if (token == Lexer.Token.Sar) {
-			left = this.evaluate(this, node.left);
-			right = this.evaluate(this, node.right);
+			left = this.evaluate(node.left);
+			right = this.evaluate(node.right);
 			return integer(node, left) >> integer(node, right);
 		}
 
 		if (token == Lexer.Token.Lt) {
-			left = this.evaluate(this, node.left);
-			right = this.evaluate(this, node.right);
+			left = this.evaluate(node.left);
+			right = this.evaluate(node.right);
 			return left < right ? 1 : 0;
 		}
 
 		if (token == Lexer.Token.Leq) {
-			left = this.evaluate(this, node.left);
-			right = this.evaluate(this, node.right);
+			left = this.evaluate(node.left);
+			right = this.evaluate(node.right);
 			return left <= right ? 1 : 0;
 		}
 
 		if (token == Lexer.Token.Gt) {
-			left = this.evaluate(this, node.left);
-			right = this.evaluate(this, node.right);
+			left = this.evaluate(node.left);
+			right = this.evaluate(node.right);
 			return left > right ? 1 : 0;
 		}
 
 		if (token == Lexer.Token.Geq) {
-			left = this.evaluate(this, node.left);
-			right = this.evaluate(this, node.right);
+			left = this.evaluate(node.left);
+			right = this.evaluate(node.right);
 			return left >= right ? 1 : 0;
 		}
 
 		if (token == Lexer.Token.Eq) {
-			left = this.evaluate(this, node.left);
-			right = this.evaluate(this, node.right);
+			left = this.evaluate(node.left);
+			right = this.evaluate(node.right);
 			return left == right ? 1 : 0;
 		}
 
 		if (token == Lexer.Token.Neq) {
-			left = this.evaluate(this, node.left);
-			right = this.evaluate(this, node.right);
+			left = this.evaluate(node.left);
+			right = this.evaluate(node.right);
 			return left != right ? 1 : 0;
 		}
 
 		if (token == Lexer.Token.And) {
-			left = this.evaluate(this, node.left);
-			right = this.evaluate(this, node.right);
+			left = this.evaluate(node.left);
+			right = this.evaluate(node.right);
 			return integer(node, left) & integer(node, right);
 		}
 
 		if (token == Lexer.Token.Xor) {
-			left = this.evaluate(this, node.left);
-			right = this.evaluate(this, node.right);
+			left = this.evaluate(node.left);
+			right = this.evaluate(node.right);
 			return integer(node, left) ^ integer(node, right);
 		}
 
 		if (token == Lexer.Token.Ior) {
-			left = this.evaluate(this, node.left);
-			right = this.evaluate(this, node.right);
+			left = this.evaluate(node.left);
+			right = this.evaluate(node.right);
 			return integer(node, left) | integer(node, right);
 		}
 
 		if (token == Lexer.Token.All) {
-			left = this.evaluate(this, node.left);
+			left = this.evaluate(node.left);
 			if (left == 0) {
 				// stop at the first zero value
 				return left;
 			}
-			return this.evaluate(this, node.right);
+			return this.evaluate(node.right);
 		}
 
 		if (token == Lexer.Token.Any) {
-			left = this.evaluate(this, node.left);
+			left = this.evaluate(node.left);
 			if (left != 0) {
 				// stop at the first non-zero value
 				return left;
 			}
-			return this.evaluate(this, node.right);
+			return this.evaluate(node.right);
 		}
 
 		if (token == Lexer.Token.Chk) {
 			if (node.right == null || node.right.token != Lexer.Token.Sel) {
 				node.error("Invalid operation");
 			}
-			if (this.evaluate(this, node.left) != 0) {
-				return this.evaluate(this, node.right.left);
+			if (this.evaluate(node.left) != 0) {
+				return this.evaluate(node.right.left);
 			}
-			return this.evaluate(this, node.right.right);
+			return this.evaluate(node.right.right);
 		}
 
 		node.error("Invalid operation");
@@ -328,8 +327,8 @@ struct Evaluator: object {
 			return null;
 		}
 
-		node.left = this.optimize(this, node.left);
-		node.right = this.optimize(this, node.right);
+		node.left = this.optimize(node.left);
+		node.right = this.optimize(node.right);
 		return node;
 	}
 }

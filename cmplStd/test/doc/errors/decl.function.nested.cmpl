@@ -1,0 +1,31 @@
+#!/usr/bin/env -S ${CMPL_HOME}/extras/CmplDiffTest.sh
+
+// nested functions and generators do not capture the locals and parameters of the enclosing function
+int32 enclosingFunction(int32 outerParameter) {
+	int32 outerLocal = 42;
+	static int32 outerStatic = 3;
+	inline outerInline(int32 x) = x + outerLocal + outerParameter;
+
+	int32 nestedLocal(int32 x) {
+		return x + outerLocal;
+	}
+	int32 nestedParameter(int32 x) {
+		return x + outerParameter;
+	}
+	int32 nestedStatic(int32 x) {
+		return x + outerStatic;
+	}
+
+	int32 generatedLocal[2] = { ...(int32 i) { return i + outerLocal; } };
+	int32 generatedParameter[2] = { ...(int32 i) { return i + outerParameter; } };
+	int32 generatedStatic[2] = { ...(int32 i) { return i + outerStatic; } };
+
+	return outerInline(1) + nestedStatic(1) + generatedStatic[1];
+}
+
+/* - expected output:
+decl.function.nested.cmpl:10: error: reference `outerLocal` is not defined
+decl.function.nested.cmpl:13: error: reference `outerParameter` is not defined
+decl.function.nested.cmpl:19: error: reference `outerLocal` is not defined
+decl.function.nested.cmpl:20: error: reference `outerParameter` is not defined
+*/

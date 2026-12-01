@@ -24,7 +24,7 @@ struct ColorPicker: View {
 
 		this.hue = Float32.clamp(float32(event.x - rect.x0), 0f, rect.width() - 1f) / rect.width();
 		this.lum = Float32.clamp(float32(event.y - rect.y0), 0f, rect.height() - 1f) / rect.height();
-		if (this.onUpdate(this, this.value())) {
+		if (this.onUpdate(this.value())) {
 			return State.handled;
 		}
 		return State.ignored;

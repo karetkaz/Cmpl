@@ -24,7 +24,7 @@ struct FxWidget: Widget {
 			return result;
 		}
 
-		return view.onKeyEvent(view, event) != State.ignored;
+		return view.onKeyEvent(event) != State.ignored;
 	}
 
 	// forward the drag event to the focused view
@@ -52,7 +52,7 @@ struct FxWidget: Widget {
 		Layout parent = view.parent.as(Layout);
 		Rect r& = parent.items[parent.focusedIndex].rect;
 		// forward the event to the view
-		return view.onTouchEvent(view, r, event);
+		return view.onTouchEvent(r, event);
 	}
 
 	State onKeyEvent^(FxWidget this, KeyEvent event!) {
@@ -124,7 +124,7 @@ struct FxWidget: Widget {
 		measured.x1 = measured.x0 = 0;
 		measured.y1 = measured.y0 = 0;
 		Layout.onMeasure(this, &measured);
-		this.onLayout(this, &measured);
+		this.onLayout(&measured);
 		Style.align(rect, &measured, align);
 		return true;
 	}

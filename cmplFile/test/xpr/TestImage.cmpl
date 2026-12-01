@@ -57,7 +57,7 @@ struct TestImage: Evaluator {
 		float64 value = 0;
 
 		// link to the next variable, variables are kept in a linked list
-		VarNode next = null;
+		VarNode next? = null;
 
 		float64 getValue^(VarNode this) {
 			return this.value;
@@ -71,7 +71,7 @@ struct TestImage: Evaluator {
 
 		float64 getValue^(SetNode this) {
 			Evaluator evaluator = this.evaluator;
-			float64 value = evaluator.evaluate(evaluator, this.right);
+			float64 value = evaluator.evaluate(this.right);
 			return this.var.value = value;
 		}
 	}
@@ -147,7 +147,7 @@ struct TestImage: Evaluator {
 		Lexer.Token token = node.token;
 		if (token == Lexer.Token.Value || token == Lexer.Token.Fun || token == Lexer.Token.Set) {
 			if (OptimizedNode optimized? = node.as(OptimizedNode)) {
-				return optimized.getValue(optimized);
+				return optimized.getValue();
 			}
 		}
 
@@ -156,15 +156,15 @@ struct TestImage: Evaluator {
 				abort("Not optimized out assignment");
 			}
 			// set or create a new variable and update its value
-			float64 value = this.evaluate(this, node.right);
+			float64 value = this.evaluate(node.right);
 			VarNode var = this.getVarOrPut(node.left.text);
 			return var.value = value;
 		}
 
 		if (node.token == Lexer.Token.Coma) {
 			// enable a chain of expressions, returning the value of the last one
-			this.evaluate(this, node.left);
-			return this.evaluate(this, node.right);
+			this.evaluate(node.left);
+			return this.evaluate(node.right);
 		}
 
 		return Evaluator.evaluate(this, node);
@@ -195,13 +195,13 @@ struct TestImage: Evaluator {
 		if (node.token == Lexer.Token.Fun) {
 			if (node.left == null) {
 				// replace node with subtree: (3 + 7)
-				return this.optimize(this, node.right);
+				return this.optimize(node.right);
 			}
 
 			assert(node.left.token == Lexer.Token.Value, "must be a value");
 			Functions fun = Functions[node.left.text];
 
-			Parser.Node right = this.optimize(this, node.right);
+			Parser.Node right = this.optimize(node.right);
 			int32 argc = countArgs(right);
 
 			assert(argc == fun.argc, "Invalid number of arguments");
@@ -224,7 +224,7 @@ struct TestImage: Evaluator {
 				token: Lexer.Token.Set,
 				position: -1,
 				text: "<optimized variable set node>",
-				right: this.optimize(this, node.right),
+				right: this.optimize(node.right),
 				evaluator: this,
 				var: this.getVarOrPut(node.left.text),
 			};

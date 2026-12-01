@@ -41,7 +41,7 @@
 			ontouchstart="event.stopPropagation();"
 			ontouchend="event.stopPropagation();"
 	></canvas>
-	<div id="canvasMove" class="gone overlay" onclick="setStyle(body, '-canvas-pan');"
+	<div id="canvasMove" class="overlay" onclick="setStyle(body, '-canvas-pan');"
 		 ontouchstart="event.stopPropagation();"
 		 ontouchend="event.stopPropagation();"
 	></div>
@@ -495,6 +495,7 @@ else {
 						const blob = new Blob([content], {type: 'application/octet-stream'});
 						result.dump = URL.createObjectURL(blob);
 						result.path = data.dump;
+						result.cwd = data.path;
 					}
 				}
 			} catch (error) {

@@ -19,7 +19,7 @@ struct Button: View {
 				return event.repeat ? State.ignored : State.pressed;
 			}
 			// click with space or enter key
-			this.onClick(this, 1);
+			this.onClick(1);
 			return State.handled;
 		}
 
@@ -37,7 +37,7 @@ struct Button: View {
 			return State.ignored;
 		}
 
-		this.onClick(this, event.clicks);
+		this.onClick(event.clicks);
 		return State.handled;
 	}
 

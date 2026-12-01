@@ -22,16 +22,16 @@ struct Base64Encoder: ByteWriter {
 			wrap = size;
 		}
 
-		writer.write(writer, this.buffer[...wrap]);
+		writer.write(this.buffer[...wrap]);
 		this.wrapSize += wrap;
 
 		// print the rest of the buffer as one or multiple lines
 		for (wrap < size) {
-			writer.write(writer, "\n");
+			writer.write("\n");
 
 			int len = Int.min(size - wrap, this.wrap);
 			uint8 buffer![*] = this.buffer.inc(wrap);
-			writer.write(writer, buffer[...len]);
+			writer.write(buffer[...len]);
 			this.wrapSize = len;
 			wrap += len;
 		}
@@ -167,7 +167,7 @@ struct Base64Decoder: ByteReader {
 		int bitsDecoded& = this.bitsDecoded;
 		int charDecoded& = this.charDecoded;
 		for (int i = 0; i < data.length;) {
-			if (reader.read(reader, &in) <= 0) {
+			if (reader.read(&in) <= 0) {
 				return i;
 			}
 			else if (in[0] == '=') {
