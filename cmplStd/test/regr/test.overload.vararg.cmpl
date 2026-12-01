@@ -1,0 +1,326 @@
+#!/usr/bin/env -S ${CMPL_HOME}/extras/CmplDiffTest.sh -X-inline -asm/s/0 -run/g/t
+// overload lookup: collecting variable arguments is a match with cast,
+// the overload without variable arguments has priority, no matter the order of the declarations
+
+// note: the test is compiled with `-X-inline`: the functions are not expanded at the call site,
+// so the invoked overload is visible in the generated code
+
+// fixed declared before variadic
+int minFixVar(int a, int b) { return 1; }
+int minFixVar(int first, int rest...) { return 2; }
+
+// variadic declared before fixed
+int minVarFix(int first, int rest...) { return 2; }
+int minVarFix(int a, int b) { return 1; }
+
+// no arguments: the variadic parameter is left empty
+int none() { return 1; }
+int none(int rest...) { return 2; }
+
+// a constructor has priority over the type cast: `Poly(1)` is not a cast of the integer to `Poly`
+struct Poly: object {
+	int count;
+}
+
+/// copy constructor
+Poly Poly(Poly copy) {
+	return { count: -1 };
+}
+
+/// constructor with variable arguments, the arguments are converted to float64
+Poly Poly(float64 values...) {
+	return { count: values.length };
+}
+
+int test() {
+	int x = 3;
+	int y = 4;
+	int array[3] = {1, 2, 3};
+
+	int fixed1 = minFixVar(x, y);           // 1: minFixVar(a: int32, b: int32)
+	int fixed2 = minVarFix(x, y);           // 1: minVarFix(a: int32, b: int32)
+	int fixed3 = none();                    // 1: none()
+
+	int single1 = minFixVar(x);             // 2: minFixVar(first: int32, rest: int32...)
+	int single2 = minVarFix(x);             // 2: minVarFix(first: int32, rest: int32...)
+	int triple1 = minFixVar(x, y, x);       // 2: minFixVar(first: int32, rest: int32...)
+	int triple2 = minVarFix(x, y, x);       // 2: minVarFix(first: int32, rest: int32...)
+	int spread1 = minFixVar(x, ...array);   // 2: minFixVar(first: int32, rest: int32...)
+	int spread2 = minVarFix(x, ...array);   // 2: minVarFix(first: int32, rest: int32...)
+	int spread3 = none(...array);           // 2: none(rest: int32...)
+
+	Poly intArg = Poly(1);                  // Poly(values: float64...), with implicit cast
+	Poly floatArg = Poly(1.);               // Poly(values: float64...)
+	Poly twoArgs = Poly(1, 2.);             // Poly(values: float64...)
+	Poly copyArg = Poly(twoArgs);           // Poly(copy: Poly)
+
+	return fixed1 * 1000000 + fixed2 * 100000 + fixed3 * 10000
+		+ (single1 + single2 + triple1 + triple2 + spread1 + spread2 + spread3) * 100
+		+ intArg.count + floatArg.count + twoArgs.count + copyArg.count;
+}
+
+int result = test();
+assert(result == 1111403, "overload lookup", result);
+
+/* - expected output:
+minFixVar(a: int32, b: int32): int32: function {
+.instructions: (8 bytes)
+	test.overload.vararg.cmpl:9: (8 bytes): return .result := 1;
+	load.c32 1
+	set.x32 sp(4)
+	ret
+}
+minFixVar(first: int32, rest: int32[]): int32: function {
+.instructions: (8 bytes)
+	test.overload.vararg.cmpl:10: (8 bytes): return .result := 2;
+	load.c32 2
+	set.x32 sp(5)
+	ret
+}
+minVarFix(first: int32, rest: int32[]): int32: function {
+.instructions: (8 bytes)
+	test.overload.vararg.cmpl:13: (8 bytes): return .result := 2;
+	load.c32 2
+	set.x32 sp(5)
+	ret
+}
+minVarFix(a: int32, b: int32): int32: function {
+.instructions: (8 bytes)
+	test.overload.vararg.cmpl:14: (8 bytes): return .result := 1;
+	load.c32 1
+	set.x32 sp(4)
+	ret
+}
+none(): int32: function {
+.instructions: (8 bytes)
+	test.overload.vararg.cmpl:17: (8 bytes): return .result := 1;
+	load.c32 1
+	set.x32 sp(2)
+	ret
+}
+none(rest: int32[]): int32: function {
+.instructions: (8 bytes)
+	test.overload.vararg.cmpl:18: (8 bytes): return .result := 2;
+	load.c32 2
+	set.x32 sp(4)
+	ret
+}
+Poly(copy: Poly): Poly: function {
+.instructions: (24 bytes)
+	test.overload.vararg.cmpl:27: (24 bytes): return .result := {...};
+	test.overload.vararg.cmpl:26: (11 bytes): .result := create(Poly);
+	load.ref <?> ;Poly
+	nfc(22) ;object.create(type: typename): pointer
+	set.x32 sp(3)
+	test.overload.vararg.cmpl:27: (12 bytes): .result.count := -1;
+	load.c32 -1
+	dup.x32 sp(3)
+	inc.i32(+4)
+	store.i32
+	ret
+}
+Poly(values: float64[]): Poly: function {
+.instructions: (21 bytes)
+	test.overload.vararg.cmpl:32: (21 bytes): return .result := {...};
+	test.overload.vararg.cmpl:31: (11 bytes): .result := create(Poly);
+	load.ref <?> ;Poly
+	nfc(22) ;object.create(type: typename): pointer
+	set.x32 sp(4)
+	test.overload.vararg.cmpl:32: (9 bytes): .result.count := values.length;
+	dup.x32 sp(2)
+	dup.x32 sp(4)
+	inc.i32(+4)
+	store.i32
+	ret
+}
+test(): int32: function {
+.instructions: (472 bytes)
+	test.overload.vararg.cmpl:36: (5 bytes): mutable x: int32 := 3
+	load.c32 3
+	test.overload.vararg.cmpl:37: (5 bytes): mutable y: int32 := 4
+	load.c32 4
+	test.overload.vararg.cmpl:38: (25 bytes): mutable optional array: int32[3] := {...}
+	inc.sp(+12)
+	test.overload.vararg.cmpl:38: (7 bytes): array[0] := 1;
+	load.c32 1
+	set.x32 sp(1)
+	test.overload.vararg.cmpl:38: (7 bytes): array[1] := 2;
+	load.c32 2
+	set.x32 sp(2)
+	test.overload.vararg.cmpl:38: (7 bytes): array[2] := 3;
+	load.c32 3
+	set.x32 sp(3)
+	test.overload.vararg.cmpl:40: (15 bytes): mutable fixed1: int32 := minFixVar(x, y)
+	load.z32
+	dup.x32 sp(5)
+	dup.x32 sp(5)
+	load.ref <?> ;minFixVar(a: int32, b: int32): int32
+	call
+	inc.sp(-8)
+	test.overload.vararg.cmpl:41: (15 bytes): mutable fixed2: int32 := minVarFix(x, y)
+	load.z32
+	dup.x32 sp(6)
+	dup.x32 sp(6)
+	load.ref <?> ;minVarFix(a: int32, b: int32): int32
+	call
+	inc.sp(-8)
+	test.overload.vararg.cmpl:42: (7 bytes): mutable fixed3: int32 := none()
+	load.z32
+	load.ref <?> ;none(): int32
+	call
+	test.overload.vararg.cmpl:44: (23 bytes): mutable single1: int32 := minFixVar(x)
+	load.z32
+	load.sp(+4)
+	load.z32
+	dup.x32 sp(10)
+	dup.x64 sp(2)
+	load.ref <?> ;minFixVar(first: int32, rest: int32[]): int32
+	call
+	mov.x32 sp(5, 3)
+	inc.sp(-20)
+	test.overload.vararg.cmpl:45: (23 bytes): mutable single2: int32 := minVarFix(x)
+	load.z32
+	load.sp(+4)
+	load.z32
+	dup.x32 sp(11)
+	dup.x64 sp(2)
+	load.ref <?> ;minVarFix(first: int32, rest: int32[]): int32
+	call
+	mov.x32 sp(5, 3)
+	inc.sp(-20)
+	test.overload.vararg.cmpl:46: (31 bytes): mutable triple1: int32 := minFixVar(x, y, x)
+	dup.x32 sp(9)
+	dup.x32 sp(9)
+	load.c32 2
+	load.sp(+4)
+	load.z32
+	dup.x32 sp(14)
+	dup.x64 sp(2)
+	load.ref <?> ;minFixVar(first: int32, rest: int32[]): int32
+	call
+	mov.x32 sp(7, 3)
+	inc.sp(-28)
+	test.overload.vararg.cmpl:47: (31 bytes): mutable triple2: int32 := minVarFix(x, y, x)
+	dup.x32 sp(10)
+	dup.x32 sp(10)
+	load.c32 2
+	load.sp(+4)
+	load.z32
+	dup.x32 sp(15)
+	dup.x64 sp(2)
+	load.ref <?> ;minVarFix(first: int32, rest: int32[]): int32
+	call
+	mov.x32 sp(7, 3)
+	inc.sp(-28)
+	test.overload.vararg.cmpl:48: (22 bytes): mutable spread1: int32 := minFixVar(x, ...array)
+	load.z32
+	dup.x32 sp(12)
+	load.c32 3
+	load.sp(+40)
+	load.ref <?> ;minFixVar(first: int32, rest: int32[]): int32
+	call
+	inc.sp(-12)
+	test.overload.vararg.cmpl:49: (22 bytes): mutable spread2: int32 := minVarFix(x, ...array)
+	load.z32
+	dup.x32 sp(13)
+	load.c32 3
+	load.sp(+44)
+	load.ref <?> ;minVarFix(first: int32, rest: int32[]): int32
+	call
+	inc.sp(-12)
+	test.overload.vararg.cmpl:50: (20 bytes): mutable spread3: int32 := none(...array)
+	load.z32
+	load.c32 3
+	load.sp(+44)
+	load.ref <?> ;none(rest: int32[]): int32
+	call
+	inc.sp(-8)
+	test.overload.vararg.cmpl:52: (37 bytes): mutable intArg: Poly := Poly(1)
+	load.f64 1.000000
+	load.c32 1
+	load.sp(+4)
+	inc.sp(+4)
+	dup.x64 sp(1)
+	load.ref <?> ;Poly(values: float64[]): Poly
+	call
+	mov.x32 sp(6, 2)
+	inc.sp(-24)
+	test.overload.vararg.cmpl:53: (37 bytes): mutable floatArg: Poly := Poly(1.000000)
+	load.f64 1.000000
+	load.c32 1
+	load.sp(+4)
+	inc.sp(+4)
+	dup.x64 sp(1)
+	load.ref <?> ;Poly(values: float64[]): Poly
+	call
+	mov.x32 sp(6, 2)
+	inc.sp(-24)
+	test.overload.vararg.cmpl:54: (46 bytes): mutable twoArgs: Poly := Poly(1, 2.000000)
+	load.f64 2.000000
+	load.f64 1.000000
+	load.c32 2
+	load.sp(+4)
+	inc.sp(+4)
+	dup.x64 sp(1)
+	load.ref <?> ;Poly(values: float64[]): Poly
+	call
+	mov.x32 sp(8, 2)
+	inc.sp(-32)
+	test.overload.vararg.cmpl:55: (16 bytes): mutable copyArg: Poly := Poly(twoArgs)
+	inc.sp(+4)
+	dup.x32 sp(1)
+	load.ref <?> ;Poly(copy: Poly): Poly
+	call
+	inc.sp(-4)
+	test.overload.vararg.cmpl:57: (92 bytes): return .result := fixed1 * 1000000 + fixed2 * 100000 + fixed3 * 10000 + (single1 + single2 + triple1 + triple2 + spread1 + spread2 + spread3) * 100 + intArg.count + floatArg.count + twoArgs.count + copyArg.count;
+	dup.x32 sp(13)
+	load.c32 1000000
+	mul.i32
+	dup.x32 sp(13)
+	load.c32 100000
+	mul.i32
+	add.i32
+	dup.x32 sp(12)
+	load.c32 10000
+	mul.i32
+	add.i32
+	dup.x32 sp(11)
+	dup.x32 sp(11)
+	add.i32
+	dup.x32 sp(10)
+	add.i32
+	dup.x32 sp(9)
+	add.i32
+	dup.x32 sp(8)
+	add.i32
+	dup.x32 sp(7)
+	add.i32
+	dup.x32 sp(6)
+	add.i32
+	load.c32 100
+	mul.i32
+	add.i32
+	dup.x32 sp(4)
+	inc.i32(+4)
+	load.i32
+	add.i32
+	dup.x32 sp(3)
+	inc.i32(+4)
+	load.i32
+	add.i32
+	dup.x32 sp(2)
+	inc.i32(+4)
+	load.i32
+	add.i32
+	dup.x32 sp(1)
+	inc.i32(+4)
+	load.i32
+	add.i32
+	set.x32 sp(21)
+	inc.sp(-76)
+	ret
+}
+
+---------- Globals:
+test.overload.vararg.cmpl:62: result: int32(1111403)
+*/

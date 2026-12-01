@@ -7,6 +7,7 @@ echo "		files: ["
 (cd $CMPL_HOME/cmplGfx/test && find . -type f -not -name '.*' -not -path '*/tmp/*' -exec echo "			'{}'," \; | sort)
 echo "		]"
 echo "	},"
+
 echo "	'test.cmplStd' : {"
 echo "		base: '/Cmpl/cmplStd/test/',"
 echo "		main: 'test.cmpl',"
@@ -15,6 +16,7 @@ echo "		files: ["
 (cd $CMPL_HOME/cmplStd/test && find . -type f -not -name '.*' -not -path '*/tmp/*' -exec echo "			'{}'," \; | sort)
 echo "		]"
 echo "	},"
+
 echo "	'test.cmplFile' : {"
 echo "		base: '/Cmpl/cmplFile/test/',"
 echo "		main: 'hello.world.cmpl',"
@@ -26,12 +28,14 @@ echo
 (cd $CMPL_HOME/cmplFile/test && find . -type f -not -name '.*' -not -path '*/out/*' -exec echo "			'{}'," \; | sort)
 echo "		]"
 echo "	},"
+
 echo "	'test.cmplDoc' : {"
-echo "		base: '/Cmpl/cmplDoc/',"
+echo "		base: '/Cmpl/cmplStd/test/',"
 echo "		exec: '-profile -ast -doc/a -dump.json /dump.json',"
 echo "		main: 'Cmpl.cmpl',"
 echo "		files: ["
-(cd $CMPL_HOME/cmplDoc && find . -type f -not -name '.*' -not -path '*/wip/*' -not -path './markdown/*' -exec echo "			'{}'," \; | sort)
+echo "			'./Cmpl.cmpl',"
+(cd $CMPL_HOME/cmplStd/test && find . -type f -not -name '.*' -path './doc/*.cmpl' -not -path './doc/*/*.cmpl' -exec echo "			'{}'," \; | sort)
 echo "		]"
 echo "	},"
 echo "};"

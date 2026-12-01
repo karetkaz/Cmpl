@@ -940,7 +940,9 @@ function process(data) {
 		terminal.append(open);
 
 		if (data.path.endsWith('.json')) {
+			let sourceRoot = data.cwd;
 			Inspector(data.dump, (data) => {
+				data.sourceRoot = sourceRoot;
 				if (params.project != null) {
 					data.createSymbolLinks = 'javascript:void(params.update({ content: null, path:\'${file}:${line}\'}));';
 					data.sourceCodeMap = {};

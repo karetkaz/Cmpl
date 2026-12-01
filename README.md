@@ -12,8 +12,6 @@ A very "simple" C like toy language.
 
 [Live Demo](https://karetkaz.github.io/Cmpl/extras/web/editor.html)
 
-[Inspect dump file](https://karetkaz.github.io/Cmpl/extras/web/editor.html#content&inspect=/Cmpl/build/cmpl.json)
-
 Other demos:
 * [Hello World](https://karetkaz.github.io/Cmpl/extras/web/editor.html#libFile&path=HelloWold.cmpl&content=File.out.write("hello%20world");)
 

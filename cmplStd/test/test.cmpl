@@ -1,63 +1,64 @@
 // integer should be defined as one of: int8, int16, int32, int64, uint8, uint16, uint32, uint64, char
 inline integer = int64;
 
+inline "./Cmpl.cmpl";
 
 // Aliasing
-inline "./lang/emit.cmpl";
-inline "./lang/inlineMacros.cmpl";
-inline "./lang/overload.inline.cmpl";
+inline "./unit/lang/emit.cmpl";
+inline "./unit/lang/inlineMacros.cmpl";
+inline "./unit/lang/overload.inline.cmpl";
 
 // native calls
-inline "./lang/memory.cmpl";
-inline "./lang/recover.cmpl";
-inline "./lang/pointer.cmpl";
+inline "./unit/lang/memory.cmpl";
+inline "./unit/lang/recover.cmpl";
+inline "./unit/lang/pointer.cmpl";
 
 
 // Variables
-inline "./lang/init.reference.cmpl";
-inline "./lang/init.variable.cmpl";
+inline "./unit/lang/init.reference.cmpl";
+inline "./unit/lang/init.variable.cmpl";
 
 // Functions
-inline "./lang/function.cmpl";
-inline "./lang/pure.function.cmpl";
-inline "./lang/static.statement.cmpl";
-inline "./lang/static.expression.cmpl";
-inline "./lang/reflect.basic.cmpl";
-//inline "./lang/reflect.globals.cmpl";
-inline "./lang/reflect.serialize.cmpl";
-//inline "./lang/todo.funIterator.cmpl";
+inline "./unit/lang/function.cmpl";
+inline "./unit/lang/pure.function.cmpl";
+inline "./unit/lang/static.statement.cmpl";
+inline "./unit/lang/static.expression.cmpl";
+inline "./unit/lang/reflect.basic.cmpl";
+//inline "./unit/lang/reflect.globals.cmpl";
+inline "./unit/lang/reflect.serialize.cmpl";
+//inline "./unit/lang/todo.funIterator.cmpl";
 
 // Records & Arrays
-inline "./lang/init.member.cmpl";
-inline "./lang/init.method.cmpl";
-inline "./lang/init.array.cmpl";
+inline "./unit/lang/init.member.cmpl";
+inline "./unit/lang/init.method.cmpl";
+inline "./unit/lang/init.array.cmpl";
 
-inline "./lang/recUnion.cmpl";
-inline "./lang/recPacking.cmpl";
+inline "./unit/lang/recUnion.cmpl";
+inline "./unit/lang/recPacking.cmpl";
 
 // Enumerations
-//inline "./todo/enum.cmpl";
+//inline "./unit/todo/enum.cmpl";
 
 
 // Operators
-inline "./lang/useOperator.cmpl";
+inline "./unit/lang/useOperator.cmpl";
 
 
 // Statements
-//inline "./lang/stmt.block.cmpl";
-//inline "./lang/stmt.if.cmpl";
-//inline "./lang/stmt.for.cmpl";
-//inline "./lang/stmt.break.cmpl";
-//inline "./lang/stmt.continue.cmpl";
-//inline "./lang/stmt.return.cmpl";
-//inline "./lang/stmt.declaration.cmpl";
-//inline "./lang/stmt.expression.cmpl";
+//inline "./unit/lang/stmt.block.cmpl";
+//inline "./unit/lang/stmt.if.cmpl";
+//inline "./unit/lang/stmt.for.cmpl";
+//inline "./unit/lang/stmt.break.cmpl";
+//inline "./unit/lang/stmt.continue.cmpl";
+//inline "./unit/lang/stmt.return.cmpl";
+//inline "./unit/lang/stmt.declaration.cmpl";
+//inline "./unit/lang/stmt.expression.cmpl";
 
 
 // implemented functions
-inline "./math/test.Numbers.cmpl";
-//inline "./math/test.Fixed32.cmpl"; // todo: implement
-inline "./math/test.Math.cmpl";
-{ inline "./math/test.Complex.cmpl"; }
-{ inline "./math/test.Polynomial.cmpl"; }
-{ inline "./math/test.UintBig.cmpl"; }
+inline "./unit/math/test.Numbers.cmpl";
+//inline "./unit/math/test.Fixed32.cmpl"; // todo: implement
+inline "./unit/math/test.Math.cmpl";
+{ inline "./unit/math/test.Complex.cmpl"; }
+{ inline "./unit/math/test.Polynomial.cmpl"; }
+{ inline "./unit/math/test.UintBig.cmpl"; }

@@ -1,0 +1,112 @@
+/** # Introduction
+Designed to be simple and minimalist.
+*/
+inline "./doc/cmpl.intro.cmpl";
+
+/** # Lexical structure
+*/
+inline "./doc/lex.comment.cmpl";
+inline "./doc/lex.identifier.cmpl";
+inline "./doc/lex.literal.number.cmpl";
+inline "./doc/lex.literal.string.cmpl";
+inline "./doc/lex.operator.cmpl";
+
+/** # Expressions
+Expressions are responsible for computing values.
+*/
+inline "./doc/expr.unary.cmpl";
+inline "./doc/expr.binary.cmpl";
+inline "./doc/expr.assignment.cmpl";
+inline "./doc/expr.logical.cmpl";
+inline "./doc/expr.primary.cmpl";
+inline "./doc/expr.precedence.cmpl";
+inline "./doc/expr.inline.emit.cmpl";
+inline "./doc/expr.static.cmpl";
+
+/** # Statements
+Statements are the basic blocks of a program.
+*/
+inline "./doc/stmt.block.cmpl";
+inline "./doc/stmt.if.cmpl";
+inline "./doc/stmt.if.decl.cmpl";
+inline "./doc/stmt.if.static.cmpl";
+inline "./doc/stmt.if.static.platform.cmpl";
+inline "./doc/stmt.for.cmpl";
+// todo: inline "./doc/stmt.for.foreach.cmpl";
+inline "./doc/stmt.break.cmpl";
+inline "./doc/stmt.continue.cmpl";
+inline "./doc/stmt.return.cmpl";
+inline "./doc/stmt.inline.file.cmpl";
+inline "./doc/stmt.declaration.cmpl";
+inline "./doc/stmt.expression.cmpl";
+inline "./doc/stmt.expression.static.cmpl";
+
+/** # Declarations
+Declaration adds new variables, functions or types to the program.
+*/
+inline "./doc/decl.variable.cmpl";
+inline "./doc/decl.array.cmpl";
+inline "./doc/decl.array.multidim.cmpl";
+inline "./doc/decl.array.literal.cmpl";
+inline "./doc/decl.array.slicing.cmpl";
+inline "./doc/decl.function.cmpl";
+inline "./doc/decl.function.pure.cmpl";
+inline "./doc/decl.function.constructor.cmpl";
+inline "./doc/decl.function.reflection.cmpl";
+inline "./doc/decl.enum.cmpl";
+inline "./doc/decl.dictionary.cmpl";
+inline "./doc/decl.record.cmpl";
+inline "./doc/decl.record.member.cmpl";
+inline "./doc/decl.record.literal.cmpl";
+inline "./doc/decl.record.method.cmpl";
+inline "./doc/decl.record.static.cmpl";
+inline "./doc/decl.record.packed.cmpl";
+inline "./doc/decl.record.extend.cmpl";
+inline "./doc/decl.inline.cmpl";
+inline "./doc/decl.inline.constructor.cmpl";
+inline "./doc/decl.inline.expression.cmpl";
+inline "./doc/decl.inline.operator.cmpl";
+
+inline "./doc/type.builtin.types.cmpl";
+inline "./doc/type.builtin.const.cmpl";
+
+/// # Builtin functions
+inline "./doc/type.builtin.raise.cmpl";
+inline "./doc/type.builtin.recover.cmpl";
+
+/** # Library and extensions
+The documented public symbols of the standard library and of the loaded extensions, grouped by the type declaring them.
+*/
+inline "*library";
+
+/** # Virtual machine
+The virtual machine is a very simple stack based one, with a minimal set of registers.
+*/
+inline "./doc/vm.overview.cmpl";
+inline "./doc/vm.instruction.sys.cmpl";
+inline "./doc/vm.instruction.stk.cmpl";
+inline "./doc/vm.instruction.mem.cmpl";
+inline "./doc/vm.instruction.u32.cmpl";
+inline "./doc/vm.instruction.u64.cmpl";
+inline "./doc/vm.instruction.i32.cmpl";
+inline "./doc/vm.instruction.i64.cmpl";
+inline "./doc/vm.instruction.f32.cmpl";
+inline "./doc/vm.instruction.f64.cmpl";
+inline "./doc/vm.instruction.p128.cmpl";
+
+/** # Command Line Reference
+To compile and execute a script file, the cmpl application must be invoked with the corresponding arguments.
+
+>cmpl \[global options\]... \[file \[file options\]...\]...
+*/
+inline "*usage";
+
+/* note:
+All the text of the documentation is in the doc comments of the inlined files,
+only the placeholders are replaced with generated text by `-dump.md`:
+- `inline "*example";`: the rest of the file as example.
+- `inline "*example:<n>";`: the next n lines of the file as example.
+- `inline "*library";`, `inline "*library:<unit>";`: the documented library symbols.
+- `inline "*opcode:<name>";`: the generated properties of an instruction.
+- `inline "*usage";`: the command line options and examples.
+*/

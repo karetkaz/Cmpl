@@ -581,8 +581,8 @@ static ccKind genIndirection(ccContext ctx, symn variable, ccKind get, int isInd
 			break;
 	}
 
-	if (get == CAST_arr && isVariable(variable) && isDictType(type)) {
-		// a dictionary is a slice of its values: the first two members are the reference and the length
+	if (get == CAST_arr && isVariable(variable) && isAssociativeArray(type)) {
+		// a dictionary is a slice: reference to the values followed by the keys, and the length
 		if (cast == CAST_ptr && !emitInt(rt, opc_ldi, vm_ref_size)) {
 			return CAST_any;
 		}
@@ -590,6 +590,11 @@ static ccKind genIndirection(ccContext ctx, symn variable, ccKind get, int isInd
 			return CAST_any;
 		}
 		return CAST_arr;
+	}
+
+	if (get == CAST_var && cast == CAST_arr && isVariable(variable) && isAssociativeArray(type)) {
+		// variant of a dictionary: reference to the variable, the length is needed to find the keys
+		return get;
 	}
 
 	if (get == CAST_ptr || get == CAST_obj || get == CAST_arr || get == CAST_var) {
@@ -662,7 +667,7 @@ static ccKind genPreVarLen(ccContext ctx, astn ast, symn type, ccKind get, ccKin
 	rtContext rt = ctx->rt;
 
 	// array: push length of variable first or copy.
-	if (get == CAST_arr && got != CAST_arr && !isDictType(type)) {
+	if (get == CAST_arr && got != CAST_arr && !isAssociativeArray(type)) {
 		symn length = type->fields;
 		if (length == NULL || !isStatic(length)) {
 			error(rt, ast->file, ast->line, ERR_EMIT_LENGTH, NULL);
@@ -774,7 +779,7 @@ static int isPureUsage(ccContext ctx, symn sym) {
 static ccKind genVariable(ccContext ctx, symn variable, ccKind get, astn ast) {
 	rtContext rt = ctx->rt;
 	symn type = variable->type;
-	ccKind got = castOf(variable);
+	ccKind got = refCast(variable);
 
 	dbgCgen("%?s:%?u: `%T`: %K -> %K", ast->file, ast->line, variable, variable->kind, get);
 	if (variable == ctx->null_ref) {
@@ -829,34 +834,11 @@ static ccKind genVariable(ccContext ctx, symn variable, ccKind get, astn ast) {
 		case KIND_typ:
 			if (get == CAST_arr && isEnumType(variable)) {
 				// an enumeration is an array of its values: `int values[] = Enum;`
+				// or a dictionary, the names are stored after the values: `int values[string] = Enum;`
 				symn values = enumValues(variable);
 				if (values != NULL) {
 					return genVariable(ctx, values, get, ast);
 				}
-			}
-			if (get == CAST_val && isEnumType(variable) && enumNames(variable) != NULL) {
-				// an enumeration is a dictionary of its values: `int values[string] = Enum;`
-				// layout: {values, length, keys}, the first member is on the top of the stack
-				symn values = enumValues(variable);
-				symn names = enumNames(variable);
-				symn length = values != NULL ? values->type->fields : NULL;
-				if (length == NULL || !isStatic(length)) {
-					error(rt, ast->file, ast->line, ERR_EMIT_LENGTH, NULL);
-					return CAST_any;
-				}
-				if (names->offs == 0 || values->offs == 0) {
-					error(rt, ast->file, ast->line, ERR_EMIT_VARIABLE, variable);
-				}
-				if (!emitVarOffs(rt, names)) {
-					return CAST_any;
-				}
-				if (!genVariable(ctx, length, refCast(length), ast)) {
-					return CAST_any;
-				}
-				if (!emitVarOffs(rt, values)) {
-					return CAST_any;
-				}
-				return CAST_val;
 			}
 			// typename is by reference
 			got = CAST_ptr;
@@ -936,12 +918,12 @@ static ccKind genMember(ccContext ctx, astn ast, ccKind get) {
 		return CAST_any;
 	}
 
-	if (!genPreVarLen(ctx, ast, member->type, get, castOf(member))) {
+	if (!genPreVarLen(ctx, ast, member->type, get, refCast(member))) {
 		return CAST_any;
 	}
 
 	// HACK: dynamic array length: do not load indirect the address of the first element
-	ccKind lhsCast = member == ctx->length_ref ? KIND_var : CAST_ptr;
+	ccKind lhsCast = member == ctx->length_ref || (member->owner != NULL && isAssociativeArray(member->owner)) ? KIND_var : CAST_ptr;
 	if (!genAst(ctx, ast->op.lhso, lhsCast)) {
 		dbgTraceAst(ast);
 		return CAST_any;
@@ -1201,6 +1183,68 @@ static ccKind genEmit(ccContext ctx, astn ast, ccKind get) {
 }
 
 // TODO: simplify
+/// Get the first statement to be executed, following the selected branch of the static if statements.
+static astn firstStatement(astn stmt) {
+	for (; stmt != NULL; stmt = stmt->next) {
+		astn part;
+		if (stmt->kind == STMT_beg) {
+			part = stmt->stmt.stmt;
+		}
+		else if (stmt->kind == STMT_sif && stmt->stmt.init != NULL && stmt->stmt.init->kind == TOKEN_val) {
+			part = bolValue(stmt->stmt.init) ? stmt->stmt.stmt : stmt->stmt.step;
+		}
+		else {
+			return stmt;
+		}
+		astn first = firstStatement(part);
+		if (first != NULL) {
+			return first;
+		}
+	}
+	return NULL;
+}
+
+/// Get the expression returned by the first statement of the function, if the invocation can be expanded:
+/// `int sqr(int x) { return x * x; }`
+/// `float sin(float x) { static if (preferNativeCalls) { return sin.native(x); } ... }`
+static astn inlineExpr(ccContext ctx, symn function) {
+	rtContext rt = ctx->rt;
+	if (!rt->foldInline || ctx->eval != NULL) {
+		// compile time evaluation invokes only pure functions
+		return NULL;
+	}
+	if (!isFunction(function) || function->init == NULL || function->init->kind != STMT_beg) {
+		return NULL;
+	}
+	if (function->params == NULL || refCast(function->params) != refCast(function->params->type)) {
+		return NULL;
+	}
+	if (ctx->owner != NULL && isFunction(ctx->owner)) {
+		if (function == ctx->owner) {
+			// recursive function
+			return NULL;
+		}
+		if (isPure(ctx->owner) && !isPure(function)) {
+			// the error is raised by the invocation
+			return NULL;
+		}
+	}
+	astn stmt = firstStatement(function->init);
+	if (stmt == NULL || stmt->kind != STMT_ret) {
+		return NULL;
+	}
+	if (stmt->ret.value == NULL || stmt->ret.value->kind != ASGN_set) {
+		return NULL;
+	}
+
+	astn value = stmt->ret.value->op.rhso;
+	if (value == NULL || value->kind == STMT_beg) {
+		// literal initializer: `return {x: 1, y: 2};`
+		return NULL;
+	}
+	return value;
+}
+
 static ccKind genCallArgs(ccContext ctx, astn ast, ccKind get) {
 	rtContext rt = ctx->rt;
 	symn function = linkOf(ast->op.lhso, 0);
@@ -1316,7 +1360,7 @@ static ccKind genCallArgs(ccContext ctx, astn ast, ccKind get) {
 			argc += 1;
 
 			// advance
-			if ((prm->kind & ARGS_varg) != 0 && (arg == NULL || arg->kind != PNCT_dot3)) {
+			if (isVariadic(prm) && (arg == NULL || arg->kind != PNCT_dot3)) {
 				vaElemType = prm->type->type;
 				vaList = arg;
 				arg = NULL;
@@ -1339,7 +1383,9 @@ static ccKind genCallArgs(ccContext ctx, astn ast, ccKind get) {
 	const ccKind resultCast = refCast(function->params->type);
 	const size_t resultOffs = stkOffset(rt, function->params->size);
 	// values of a function enumeration are called by reference, not expanded: `Easing.quad(t)`
-	const int expand = isInline(function) && function->params != enumSignature(function->type);
+	// functions returning an expression are expanded: `int sqr(int x) { return x * x; }`
+	const astn inlined = inlineExpr(ctx, function);
+	const int expand = inlined != NULL || (isInline(function) && function->params != enumSignature(function->type));
 	struct {
 		struct symNode var;
 		struct astNode ast;
@@ -1348,7 +1394,7 @@ static ccKind genCallArgs(ccContext ctx, astn ast, ccKind get) {
 	// constant passed by reference, try to fold the call: `int32(Month.January)`
 	if (rt->foldConst && canFold(ctx) && (ctx->eval == NULL || ctx->eval->ast != ast)) {
 		for (symn prm = function->params->next; prm != NULL; prm = prm->next) {
-			if (!isIndirect(prm) || isIndirect(prm->type) || (prm->kind & ARGS_varg) != 0) {
+			if (!isIndirect(prm) || isIndirect(prm->type) || isVariadic(prm)) {
 				continue;
 			}
 			if (prm->init == NULL || !isInlineValue(prm->init)) {
@@ -1424,7 +1470,7 @@ static ccKind genCallArgs(ccContext ctx, astn ast, ccKind get) {
 	for (symn prm = function->params; prm; prm = prm->next) {
 		astn arg = prm->init;
 
-		if ((prm->kind & ARGS_varg) != 0 && (arg == NULL || arg->kind != PNCT_dot3)) {
+		if (isVariadic(prm) && (arg == NULL || arg->kind != PNCT_dot3)) {
 			size_t vaOffset = stkOffset(rt, 0);
 			if (!emitOffs(rt, vaLength)) {
 				return CAST_any;
@@ -1433,14 +1479,15 @@ static ccKind genCallArgs(ccContext ctx, astn ast, ccKind get) {
 				return CAST_any;
 			}
 
-			if (temp > tempArguments + lengthOf(tempArguments)) {
+			if (temp >= tempArguments + lengthOf(tempArguments)) {
 				fatal(ERR_INTERNAL_ERROR);
 				return CAST_any;
 			}
 			memset(temp, 0, sizeof(*temp));
 			temp->var.name = "<.va_arg>";
-			temp->var.kind = KIND_var | CAST_arr;
+			temp->var.kind = KIND_var;
 			temp->var.type = prm->type;
+			updateReference(&temp->var);
 			temp->var.init = prm->init;
 			temp->var.offs = stkOffset(rt, 0);
 			temp->var.size = prm->size;
@@ -1497,14 +1544,15 @@ static ccKind genCallArgs(ccContext ctx, astn ast, ccKind get) {
 		}
 
 		debug(rt, ast->file, ast->line, WARN_ADDING_TEMPORARY_VAR, prm, arg);
-		if (temp > tempArguments + lengthOf(tempArguments)) {
+		if (temp >= tempArguments + lengthOf(tempArguments)) {
 			fatal(ERR_INTERNAL_ERROR);
 			return CAST_any;
 		}
 
 		memset(temp, 0, sizeof(*temp));
-		temp->var.kind = KIND_var | typCast;
+		temp->var.kind = symbolKind(KIND_var | typCast);
 		temp->var.type = prm->type;
+		updateReference(&temp->var);
 		temp->var.init = prm->init;
 		temp->var.offs = 0;
 		temp->var.size = prm->type->size;
@@ -1552,6 +1600,11 @@ static ccKind genCallArgs(ccContext ctx, astn ast, ccKind get) {
 			continue;
 		}
 
+		// the result of the expanded function is the value of the expression
+		if (inlined != NULL && prm == function->params) {
+			continue;
+		}
+
 		// update offset of inline variable
 		if (isInline(prm)) {
 			prm->offs = locals + offs;
@@ -1559,7 +1612,7 @@ static ccKind genCallArgs(ccContext ctx, astn ast, ccKind get) {
 		}
 
 		astn arg = prm->init;
-		if (arg && arg->kind == PNCT_dot3 && (prm->kind & ARGS_varg) != 0) {
+		if (arg && arg->kind == PNCT_dot3 && isVariadic(prm)) {
 			// drop `...`
 			arg = arg->op.rhso;
 		}
@@ -1586,7 +1639,7 @@ static ccKind genCallArgs(ccContext ctx, astn ast, ccKind get) {
 		offs += padOffset(prm->size, vm_stk_align);
 
 		// generate the argument value
-		dbgCgen("%?s:%?u: %K: `%T` -> %K", ast->file, ast->line, prm->kind, prm, refCast(prm));
+		dbgCgen("%?s:%?u: %K: `%T` -> %K", ast->file, ast->line, kindOf(prm), prm, refCast(prm));
 		size_t argOffs = stkOffset(rt, prm->size);
 		if (!genAst(ctx, arg, refCast(prm))) {
 			dbgTraceAst(ast);
@@ -1599,7 +1652,8 @@ static ccKind genCallArgs(ccContext ctx, astn ast, ccKind get) {
 			return CAST_any;
 		}
 
-		if (argOffs - locals > prm->offs) {
+		// move the argument to its pre-allocated position; the offset is not relative while the function is expanded
+		if (preAllocateArgs && !expand && argOffs - locals > prm->offs) {
 			if (!emitStack(rt, opc_ldsp, locals + prm->offs)) {
 				dbgTrace(ERR_INTERNAL_ERROR);
 				return CAST_any;
@@ -1617,8 +1671,17 @@ static ccKind genCallArgs(ccContext ctx, astn ast, ccKind get) {
 
 	if (expand) {
 		// generate inline expression
-		if (!genAst(ctx, function->init, resultCast)) {
-			dbgTraceAst(function->init);
+		astn body = function->init;
+		astn value = body;
+		if (inlined != NULL) {
+			// recursive invocations are not expanded: the function has no body while it is expanded
+			function->init = NULL;
+			value = inlined;
+		}
+		ccKind got = genAst(ctx, value, resultCast);
+		function->init = body;
+		if (!got) {
+			dbgTraceAst(value);
 			return CAST_any;
 		}
 		resultPos = stkOffset(rt, 0);
@@ -3481,7 +3544,7 @@ static int evalExecute(ccContext ctx, struct evalContextRec *frame) {
 
 	struct symNode entry;
 	memset(&entry, 0, sizeof(entry));
-	entry.kind = ATTR_stat | KIND_fun | CAST_ptr;
+	entry.kind = ATTR_stat | KIND_fun | ATTR_ref | CAST_ptr;
 	entry.offs = frame->begin;
 	entry.name = tag_name_temp;
 
@@ -3784,6 +3847,14 @@ static void enumObjects(ccContext ctx, astn init) {
 	}
 }
 
+/// Check if the variable is a static table of an enumeration: the values, or the names stored after them.
+static int isEnumStorage(symn var) {
+	if (isEnumTable(var)) {
+		return 1;
+	}
+	return var->owner != NULL && isTypename(var->owner) && enumNames(var->owner) == var;
+}
+
 int ccGenCode(ccContext ctx, int debug) {
 	rtContext rt = ctx->rt;
 
@@ -3873,6 +3944,14 @@ int ccGenCode(ccContext ctx, int debug) {
 		rt->_beg = padPointer(rt->_beg, vm_mem_align);
 		var->offs = vmOffset(rt, rt->_beg);
 		rt->_beg += var->size;
+
+		// an enumeration is a dictionary: the names are stored after the values
+		symn names = enumNames(var->owner);
+		if (names != NULL) {
+			dieif(names->offs != 0 || names->size <= 0, "Error `%T` offs: %d, size: %d", names, names->offs, names->size);
+			names->offs = var->offs + dictKeysOffset(var->size);
+			rt->_beg = (unsigned char *) vmPointer(rt, var->offs) + dictKeysOffset(var->size) + names->size;
+		}
 		enumObjects(ctx, var->init);
 
 		if (rt->_beg >= rt->_end) {
@@ -3886,7 +3965,7 @@ int ccGenCode(ccContext ctx, int debug) {
 	rt->_beg = padPointer(rt->_beg, vm_mem_align);
 	ctx->constBeg = ctx->constEnd = vmOffset(rt, rt->_beg);
 	for (symn var = ctx->global; var; var = var->global) {
-		if (!isVariable(var) || !isStatic(var) || isMutable(var) || isEnumTable(var)) {
+		if (!isVariable(var) || !isStatic(var) || isMutable(var) || isEnumStorage(var)) {
 			continue;
 		}
 		dieif(var->offs != 0, "Error `%T` offs: %d", var, var->offs);    // already generated ?
@@ -3942,7 +4021,7 @@ int ccGenCode(ccContext ctx, int debug) {
 			continue;
 		}
 
-		if (isEnumTable(var)) {
+		if (isEnumStorage(var)) {
 			// values of enumerations are in the read only memory
 			dieif(var->offs == 0, ERR_INTERNAL_ERROR);
 			continue;
@@ -3988,7 +4067,7 @@ int ccGenCode(ccContext ctx, int debug) {
 	// initialize the values of the enumerations: generate, execute, then discard the initializer
 	rt->main->fields = ctx->global;
 	for (symn var = ctx->global; var; var = var->global) {
-		if (!isEnumTable(var)) {
+		if (!isEnumStorage(var)) {
 			continue;
 		}
 		int errors = rt->errors;
@@ -4048,7 +4127,7 @@ int ccGenCode(ccContext ctx, int debug) {
 
 		// generate static variable initializations
 		for (symn var = ctx->global; var; var = var->global) {
-			if (!isVariable(var) || isEnumTable(var)) {
+			if (!isVariable(var) || isEnumStorage(var)) {
 				continue;
 			}
 			if (evalInside(var->offs, var->size, ctx->constBeg, ctx->constEnd) || evalVariable(ctx, var)) {

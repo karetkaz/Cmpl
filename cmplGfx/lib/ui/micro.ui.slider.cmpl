@@ -36,7 +36,7 @@ struct Slider: Button {
 	}
 
 	void onClick^(Slider this, int32 clicks) {
-		this.onUpdate(this, this.resetValue);
+		this.onUpdate(this.resetValue);
 	}
 
 	void onCreate^(Slider this&, View parent) {
@@ -45,7 +45,7 @@ struct Slider: Button {
 		Slider.onUpdate(this, this.value);
 		this.resetValue = this.value;
 		this.value = Float64.nan;
-		this.onUpdate(this, this.resetValue);
+		this.onUpdate(this.resetValue);
 	}
 
 	State onKeyEvent^(Slider this, KeyEvent event!) {
@@ -62,7 +62,7 @@ struct Slider: Button {
 				}
 				return State.pressed;
 			}
-			this.onUpdate(this, this.resetValue);
+			this.onUpdate(this.resetValue);
 			return State.handled;
 		}
 		if (event.key == '+' || event.key == '=') {
@@ -89,7 +89,7 @@ struct Slider: Button {
 				delta = this.stepSize;
 			}
 
-			return this.onUpdate(this, this._value + delta) ? State.pressed : State.ignored;
+			return this.onUpdate(this._value + delta) ? State.pressed : State.ignored;
 		}
 		if (event.key == '-' || event.key == '_') {
 			// todo: event.key == Window.KEY_CODE_LEFT, DOWN, PAGE_DOWN
@@ -115,7 +115,7 @@ struct Slider: Button {
 				delta = this.stepSize;
 			}
 
-			return this.onUpdate(this, this._value - delta) ? State.pressed : State.ignored;
+			return this.onUpdate(this._value - delta) ? State.pressed : State.ignored;
 		}
 		if (event.key >= '0' && event.key <= '9') {
 			if (event.release) {
@@ -126,7 +126,7 @@ struct Slider: Button {
 				return State.ignored;
 			}
 			float64 p = (event.key - '0') * (this.maximum - this.minimum) / 10;
-			return this.onUpdate(this, this.minimum + p) ? State.pressed : State.ignored;
+			return this.onUpdate(this.minimum + p) ? State.pressed : State.ignored;
 		}
 
 		return State.ignored;
@@ -137,7 +137,7 @@ struct Slider: Button {
 			return State.ignored;
 		}
 		if (event.release && (event.clicks < 0 || event.clicks > 1)) {
-			return this.onUpdate(this, this.resetValue) ? State.handled : State.ignored;
+			return this.onUpdate(this.resetValue) ? State.handled : State.ignored;
 		}
 
 		if (event.clicks < 1) {
@@ -147,7 +147,7 @@ struct Slider: Button {
 			} else if (event.isShift) {
 				delta *= this.shiftFactor;
 			}
-			return this.onUpdate(this, this._value + delta) ? State.handled : State.ignored;
+			return this.onUpdate(this._value + delta) ? State.handled : State.ignored;
 		}
 		if (event.release && !event.isMotion()) {
 			if (this.focusable && this.clickToFocus) {
@@ -158,7 +158,7 @@ struct Slider: Button {
 			if (Float64.isFinite(this.minimum) && Float64.isFinite(this.maximum)) {
 				float64 value = event.x - rect.x0;
 				value *= float64(this.maximum - this.minimum) / rect.width();
-				return this.onUpdate(this, this.minimum + value) ? State.handled : State.ignored;
+				return this.onUpdate(this.minimum + value) ? State.handled : State.ignored;
 			}
 			return State.handled;
 		}
@@ -211,7 +211,7 @@ struct Slider: Button {
 			this.style.format.format(&value, 0, this.value);
 		}
 		if (this.onDrawSlider != null) {
-			this.onDrawSlider(this, offs, rect);
+			this.onDrawSlider(offs, rect);
 		}
 		View.onDraw(this, offs, rect, this.text, value);
 	}

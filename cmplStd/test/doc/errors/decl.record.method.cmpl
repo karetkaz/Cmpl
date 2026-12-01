@@ -1,0 +1,26 @@
+#!/usr/bin/env -S ${CMPL_HOME}/extras/CmplDiffTest.sh
+
+int32 enclosingMethod(int32 inaccessibleParameter) {
+	int32 invisible = 42;
+	struct LocalMethodScope {
+		int32 field;
+
+		int32 leaked(LocalMethodScope this) {
+			int32 values[1] = { ...(int32 i) { return invisible + inaccessibleParameter; } };
+			return values[0];
+		}
+
+		int32 fieldMethod(LocalMethodScope this) {
+			int32 values[1] = { ...(int32 i) { return this.field; } };
+			return values[0];
+		}
+	}
+	LocalMethodScope local = {field: 7};
+	return local.fieldMethod() + local.leaked();
+}
+
+/* - expected output:
+decl.record.method.cmpl:9: error: reference `invisible` is not defined
+decl.record.method.cmpl:9: error: reference `inaccessibleParameter` is not defined
+decl.record.method.cmpl:14: error: reference `this` is not defined
+*/

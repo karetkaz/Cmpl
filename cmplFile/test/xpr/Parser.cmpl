@@ -24,10 +24,10 @@ static struct Parser {
 		char text![];
 
 		/// Link to the left child.
-		Node left = null;
+		Node left&? = null;
 
 		/// Link to the right child.
-		Node right = null;
+		Node right&? = null;
 
 		/**
 		 * Report an error and abort the execution, including the token, the position and the text of the node.

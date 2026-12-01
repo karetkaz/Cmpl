@@ -145,18 +145,18 @@ struct Input: View {
 		}
 		if (code == Window.KEY_CODE_BACK) {
 			if (this.delete(true)) {
-				this.onChange(this);
+				this.onChange();
 			}
 			return State.handled;
 		}
 		if (code == Window.KEY_CODE_DELETE) {
 			if (this.delete(false)) {
-				this.onChange(this);
+				this.onChange();
 			}
 			return State.handled;
 		}
 		if (code == Window.KEY_CODE_ENTER) {
-			this.onSubmit(this);
+			this.onSubmit();
 			return State.handled;
 		}
 		if (code == Window.KEY_CODE_TAB) {
@@ -169,7 +169,7 @@ struct Input: View {
 			return State.ignored;
 		}
 
-		this.onChange(this);
+		this.onChange();
 		return State.handled;
 	}
 

@@ -42,11 +42,9 @@ const char *const type_name_str = ".cstr";
 
 const char *const tag_enum_values = ".values";
 const char *const tag_enum_names = ".names";
-const char *const type_name_map = ".dict";
-const char *const tag_dict_values = ".dict.values";
+const char *const type_name_varg = "...";
 const char *const tag_dict_keys = ".dict.keys";
 const char *const tag_dict_lookup = ".dictLookup";
-const char *const tag_dict_lookup_int = ".dictLookupInt";
 const char *const var_name_null = "null";
 
 // temporary / inaccessible variables
@@ -101,7 +99,7 @@ static vmError typenameReflect(nfcContext ctx) {
 		else {
 			// the `null` value
 			for (symn sym = rt->main->fields; sym != NULL; sym = sym->global) {
-				if (isInline(sym) && castOf(sym) == CAST_ptr && sym->name != NULL && strcmp(sym->name, var_name_null) == 0) {
+				if (isInline(sym) && refCast(sym) == CAST_ptr && sym->name != NULL && strcmp(sym->name, var_name_null) == 0) {
 					value.type = sym->type;
 					value.id.link = sym;
 					break;
@@ -419,77 +417,31 @@ int isEnumTable(symn sym) {
 	return strcmp(sym->name, tag_enum_values) == 0;
 }
 
-static const char *const enm_lookup = "pointer enumLookup(typename type, char name[], bool required)";
-static vmError enumLookup(nfcContext ctx) {
-	rtContext rt = ctx->rt;
-	struct nfcArgs al = rt->api.nfcArgs(ctx);
-	symn type = rt->api.nextArg(&al)->ref;
-	struct nfcArgArr name = rt->api.nextArg(&al)->arr;
-	int required = rt->api.nextArg(&al)->i32 != 0;
-
-	// fields are in declaration order: `.values`, `length`, then the members, the i-th member is `.values[i]`
-	symn values = NULL;
-	size_t index = 0;
-	for (symn field = type != NULL ? type->fields : NULL; field != NULL; field = field->next) {
-		if (field->name == NULL) {
-			continue;
-		}
-		if (isEnumTable(field)) {
-			values = field;
-			continue;
-		}
-		if ((field->kind & MASK_kind) != KIND_def || field->doc == type_doc_builtin) {
-			// not a member of the enumeration
-			continue;
-		}
-		// the name may be a slice without zero terminator
-		if (values != NULL && strncmp(field->name, name.ref, name.length) == 0 && field->name[name.length] == 0) {
-			symn element = values->type->type;
-			size_t size = isFixedSizeArray(element) ? element->size : refSize(element);
-			char *value = (char *) vmPointer(rt, values->offs) + index * size;
-			if (element->params != NULL || isObjectType(element)) {
-				// the value of a function or object enumeration is the reference stored in the table
-				retRef(ctx, *(vmOffs *) value);
-				return noError;
-			}
-			retRef(ctx, vmOffset(rt, value));
-			return noError;
-		}
-		index += 1;
-	}
-
-	if (!required) {
-		retRef(ctx, 0);
-		return noError;
-	}
-	return illegalArrayAccess;
-}
-
-int isDictType(symn sym) {
-	if (sym == NULL || sym->name == NULL || !isTypename(sym) || castOf(sym) != CAST_val) {
+int isVariadic(symn param) {
+	if (param == NULL || param->type == NULL) {
 		return 0;
 	}
-	return sym->name == type_name_map || strcmp(sym->name, type_name_map) == 0;
+	symn type = param->type;
+	if (type->name == NULL || !isDynamicSizeArray(type)) {
+		return 0;
+	}
+	return type->name == type_name_varg;
 }
 
 symn dictValueType(symn type) {
-	if (!isDictType(type) || type->fields == NULL || type->fields->type == NULL) {
+	if (!isAssociativeArray(type)) {
 		return NULL;
 	}
-	// the first field is the reference to the values: `Value values[*]`
-	return type->fields->type->type;
+	return type->type;
 }
 
 symn dictKeyType(symn type) {
-	if (!isDictType(type)) {
+	if (!isAssociativeArray(type)) {
 		return NULL;
 	}
-	// the last field is the reference to the keys: `Key keys[*]`
-	symn keys = type->fields;
-	while (keys != NULL && keys->next != NULL) {
-		keys = keys->next;
-	}
-	if (keys == NULL || keys->type == NULL) {
+	// the length is followed by the hidden type of the keys: `Key keys[*]`
+	symn keys = type->fields->next;
+	if (keys->type == NULL) {
 		return NULL;
 	}
 	return keys->type->type;
@@ -513,27 +465,20 @@ static symn newPointerArray(ccContext ctx, symn element) {
 }
 
 symn newDictType(ccContext ctx, symn valueType, symn keyType) {
-	symn dict = newSymn(ctx, ATTR_stat | KIND_typ | CAST_val);
-	symn values = newSymn(ctx, KIND_var | CAST_ptr);
-	symn length = newSymn(ctx, KIND_var | refCast(ctx->type_int));
-	symn keys = newSymn(ctx, KIND_var | CAST_ptr);
+	symn dict = newSymn(ctx, ATTR_stat | KIND_typ | CAST_arr);
+	symn length = newSymn(ctx, KIND_var);
+	symn keys = newSymn(ctx, ATTR_stat | KIND_def);
 
-	// layout: {values, length, keys}, the first two members are the slice of the values
-	dict->name = ccUniqueStr(ctx, type_name_map, -1, -1);
-	dict->type = ctx->type_rec;
+	// an array held as a slice: {data, length}, the data is the block of the values followed by the keys.
+	// the length is followed by a hidden static member: the type of the keys
+	dict->type = valueType;
 	dict->offs = vmOffset(ctx->rt, dict);
-	dict->size = 3 * vm_ref_size;
-	dict->fields = values;
-
-	values->name = ccUniqueStr(ctx, tag_dict_values, -1, -1);
-	values->type = newPointerArray(ctx, valueType);
-	values->size = vm_ref_size;
-	values->offs = 0;
-	values->owner = dict;
-	values->next = length;
+	dict->size = 2 * vm_ref_size;
+	dict->fields = length;
 
 	length->name = ccUniqueStr(ctx, "length", -1, -1);
 	length->type = ctx->type_int;
+	updateReference(length);
 	length->size = ctx->type_int->size;
 	length->offs = offsetOf(vmValue, length);
 	length->doc = type_doc_builtin;
@@ -542,20 +487,22 @@ symn newDictType(ccContext ctx, symn valueType, symn keyType) {
 
 	keys->name = ccUniqueStr(ctx, tag_dict_keys, -1, -1);
 	keys->type = newPointerArray(ctx, keyType);
-	keys->size = vm_ref_size;
-	keys->offs = 2 * vm_ref_size;
+	updateReference(keys);
+	keys->size = 0;
+	keys->offs = 0;
 	keys->owner = dict;
 	keys->next = NULL;
 	return dict;
 }
 
-static const char *const map_lookup_str = "pointer dictLookup(pointer dict, typename type, char key[], bool required)";
-static const char *const map_lookup_int = "pointer dictLookupInt(pointer dict, typename type, int64 key, bool required)";
+static const char *const map_lookup_str = "pointer dictLookup(char dict[], typename type, char key[], bool required)";
+static const char *const map_lookup_int = "pointer dictLookup(char dict[], typename type, int64 key, bool required)";
 /// Lookup the value of a dictionary by key: the keys are searched in declaration order.
 static vmError dictLookup(nfcContext ctx) {
 	rtContext rt = ctx->rt;
 	struct nfcArgs al = rt->api.nfcArgs(ctx);
-	vmOffs *dict = rt->api.nextArg(&al)->ref;
+	// the dictionary is a slice: the values followed by the keys, and the count of the values
+	struct nfcArgArr dict = rt->api.nextArg(&al)->arr;
 	symn type = rt->api.nextArg(&al)->ref;
 	struct nfcArgArr name = {0};
 	int64_t number = 0;
@@ -570,17 +517,21 @@ static vmError dictLookup(nfcContext ctx) {
 
 	symn element = dictValueType(type);
 	symn keyType = dictKeyType(type);
-	if (dict == NULL || element == NULL || keyType == NULL) {
+	if (type != NULL && isEnumType(type)) {
+		// an enumeration is a dictionary: the names are stored after the values
+		symn values = enumValues(type);
+		symn names = enumNames(type);
+		element = values != NULL ? values->type->type : NULL;
+		keyType = names != NULL ? names->type->type : NULL;
+	}
+	if (element == NULL || keyType == NULL) {
 		return illegalState;
 	}
 
 	size_t valueSize = isFixedSizeArray(element) ? element->size : refSize(element);
-	char *values = vmPointer(rt, dict[0]);
-	size_t length = dict[1];
-	char *keys = vmPointer(rt, dict[2]);
-	if (values == NULL || keys == NULL) {
-		length = 0;
-	}
+	char *values = (char *) dict.ref;
+	size_t length = values != NULL ? dict.length : 0;
+	char *keys = values + dictKeysOffset(length * valueSize);
 
 	if (isEnumType(keyType)) {
 		// keys are stored as the values of the base type
@@ -627,8 +578,16 @@ static vmError dictLookup(nfcContext ctx) {
 			found = value == number;
 		}
 		if (found) {
+			char *value = values + index * valueSize;
+			if (isEnumType(type) && (element->params != NULL || isObjectType(element))) {
+				// the value of a function or object enumeration is the reference stored in the table
+				vmOffs reference;
+				memcpy(&reference, value, sizeof(reference));
+				retRef(ctx, reference);
+				return noError;
+			}
 			// the result is the reference of the value, to be read or written
-			retRef(ctx, vmOffset(rt, values + index * valueSize));
+			retRef(ctx, vmOffset(rt, value));
 			return noError;
 		}
 	}
@@ -733,7 +692,7 @@ static void install_type(ccContext ctx, ccConfig config) {
 	}
 
 	if (ctx->type_ptr != NULL) {
-		ctx->null_ref = install(ctx, var_name_null, ATTR_stat | ATTR_mut | ATTR_opt | KIND_def | CAST_ptr, 0, ctx->type_ptr, intNode(ctx, 0));
+		ctx->null_ref = install(ctx, var_name_null, ATTR_stat | ATTR_mut | ATTR_opt | ATTR_ref | KIND_def, 0, ctx->type_ptr, intNode(ctx, 0));
 		ctx->null_ref->init->type = ctx->type_ptr;
 		ctx->null_ref->doc = type_doc_builtin;
 	}
@@ -1072,27 +1031,17 @@ static int install_base(ccContext ctx, ccConfig config, vmError onHalt(nfcContex
 		}
 	}
 
-	// lookup the value of an enumeration by name: `Enum[name]`
+	// lookup the value of a dictionary by key: `dictionary[key]`, or of an enumeration by name: `Enum[name]`
 	if (ctx->type_rec != NULL && ctx->type_str != NULL) {
-		ctx->libc_enm = ccAddCall(ctx, enumLookup, enm_lookup);
-		if (ctx->libc_enm == NULL) {
-			error = 2;
-		}
-		else {
-			// hidden from user code, used only by the compiler
-			ctx->libc_enm->name = ccUniqueStr(ctx, ".enumLookup", -1, -1);
-		}
-
-		// lookup the value of a dictionary by key: `dictionary[key]`
-		ctx->libc_map = ccAddCall(ctx, dictLookup, map_lookup_str);
+		ctx->libc_map_str = ccAddCall(ctx, dictLookup, map_lookup_str);
 		ctx->libc_map_int = ccAddCall(ctx, dictLookup, map_lookup_int);
-		if (ctx->libc_map == NULL || ctx->libc_map_int == NULL) {
+		if (ctx->libc_map_str == NULL || ctx->libc_map_int == NULL) {
 			error = 2;
 		}
 		else {
 			// hidden from user code, used only by the compiler
-			ctx->libc_map->name = ccUniqueStr(ctx, tag_dict_lookup, -1, -1);
-			ctx->libc_map_int->name = ccUniqueStr(ctx, tag_dict_lookup_int, -1, -1);
+			ctx->libc_map_str->name = ccUniqueStr(ctx, tag_dict_lookup, -1, -1);
+			ctx->libc_map_int->name = ccUniqueStr(ctx, tag_dict_lookup, -1, -1);
 		}
 	}
 
@@ -1178,7 +1127,7 @@ static int install_base(ccContext ctx, ccConfig config, vmError onHalt(nfcContex
 		enter(ctx, NULL, ctx->type_obj);
 
 		symn field;
-		if ((field = install(ctx, tag_name_type, KIND_var | CAST_ptr, vm_ref_size, ctx->type_rec, NULL))) {
+		if ((field = install(ctx, tag_name_type, KIND_var | ATTR_ref, vm_ref_size, ctx->type_rec, NULL))) {
 			field->offs = 0;
 		} else {
 			error = 1;
@@ -1261,7 +1210,7 @@ symn rtLookup(rtContext ctx, size_t offset, ccKind filter) {
 		if (filterKind && symKind != filterKind) {
 			continue;
 		}
-		if (filterCast && (sym->kind & MASK_cast) != filterCast) {
+		if (filterCast && castOf(sym) != filterCast) {
 			continue;
 		}
 		if (offset == sym->offs) {

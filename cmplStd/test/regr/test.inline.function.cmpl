@@ -1,0 +1,407 @@
+#!/usr/bin/env -S ${CMPL_HOME}/extras/CmplDiffTest.sh
+// functions returning an expression in the first statement are expanded at the call site
+
+static int calls = 0;
+
+// not expanded: the return is not the first statement
+int next() {
+	calls += 1;
+	return calls;
+}
+
+// expanded: single return statement
+int sqr(int x) {
+	return x * x;
+}
+
+// expanded: the argument is evaluated exactly once, even if it is not used
+int first(int a, int b) {
+	return a;
+}
+
+// expanded: the first statement is a return, in the selected branch of the static if
+int twice(int x) {
+	static if (true) {
+		return x + x;
+	}
+	int y = x;
+	return 2 * y;
+}
+
+// not expanded: the selected branch of the static if is empty
+int thrice(int x) {
+	static if (false) {
+		return x + x + x;
+	}
+	int y = x;
+	return 3 * y;
+}
+
+// expanded only once: recursive function
+int fact(int n) {
+	return n < 2 ? 1 : n * fact(n - 1);
+}
+
+// expanded: void function with parameter passed by reference
+void inc(int x&) {
+	return void(x += 1);
+}
+
+struct Vec {
+	int x;
+	int y;
+}
+
+// not expanded: the result is initialized by a literal
+Vec vec(int x, int y) {
+	return {x: x, y: y};
+}
+
+// expanded: struct passed and returned by value
+Vec same(Vec a) {
+	return a;
+}
+
+// expanded: struct passed by constant reference
+int dot(Vec a!, Vec b!) {
+	return a.x * b.x + a.y * b.y;
+}
+
+// expanded: invoking the function received as parameter
+int apply(int callback(int x), int value) {
+	return callback(value);
+}
+
+int test() {
+	int a = sqr(next());            // 1
+	int b = first(next(), next());  // 2, calls: 3
+	int c = twice(a + b);           // 6
+	int d = thrice(c);              // 18
+	int e = fact(4);                // 24
+	inc(&e);                        // 25
+	Vec v = same(vec(2, 3));
+	int f = dot(v, vec(4, 5));      // 23
+	int g = apply(sqr, 3);          // 9: referenced functions are not expanded
+	int h = sqr(sqr(sqr(2)));       // 256
+	return a + b + c + d + e + f + g + h + calls;
+}
+
+int result = test();
+assert(result == 343, "inline function", result);
+
+vec4f vec4f_a(float32 v) { return {x: v, y: v, z: v, w: v}; }
+vec4f vec4f_b(float32 v) { return vec4f(v, v, v, v); }
+
+vec4f a = vec4f_a(3);
+vec4f b = vec4f_b(4);
+
+/* - expected output:
+next(): int32: function {
+.instructions: (19 bytes)
+	test.inline.function.cmpl:8: (12 bytes): calls := calls + 1;
+	load.m32 <?> ;calls
+	inc.i32(+1)
+	store.m32 <?> ;calls
+	test.inline.function.cmpl:9: (7 bytes): return .result := calls;
+	load.m32 <?> ;calls
+	set.x32 sp(2)
+	ret
+}
+sqr(x: int32): int32: function {
+.instructions: (8 bytes)
+	test.inline.function.cmpl:14: (8 bytes): return .result := x * x;
+	dup.x32 sp(1)
+	dup.x32 sp(2)
+	mul.i32
+	set.x32 sp(3)
+	ret
+}
+first(a: int32, b: int32): int32: function {
+.instructions: (4 bytes)
+	test.inline.function.cmpl:19: (4 bytes): return .result := a;
+	mov.x32 sp(3, 2)
+	ret
+}
+twice(x: int32): int32: function {
+.instructions: (25 bytes)
+	test.inline.function.cmpl:25: (8 bytes): return .result := x + x;
+	dup.x32 sp(1)
+	dup.x32 sp(2)
+	add.i32
+	set.x32 sp(3)
+	ret
+	test.inline.function.cmpl:27: (2 bytes): mutable y: int32 := x
+	dup.x32 sp(1)
+	test.inline.function.cmpl:28: (15 bytes): return .result := 2 * y;
+	load.c32 2
+	dup.x32 sp(1)
+	mul.i32
+	set.x32 sp(4)
+	inc.sp(-4)
+	ret
+}
+thrice(x: int32): int32: function {
+.instructions: (17 bytes)
+	test.inline.function.cmpl:36: (2 bytes): mutable y: int32 := x
+	dup.x32 sp(1)
+	test.inline.function.cmpl:37: (15 bytes): return .result := 3 * y;
+	load.c32 3
+	dup.x32 sp(1)
+	mul.i32
+	set.x32 sp(4)
+	inc.sp(-4)
+	ret
+}
+fact(n: int32): int32: function {
+.instructions: (44 bytes)
+	test.inline.function.cmpl:42: (44 bytes): return .result := n < 2 ? 1 : n * fact(n - 1);
+	dup.x32 sp(1)
+	load.c32 2
+	clt.i32
+	jz +13
+	load.c32 1
+	jmp +24
+	dup.x32 sp(1)
+	load.z32
+	dup.x32 sp(3)
+	inc.i32(-1)
+	load.ref <?> ;fact(n: int32): int32
+	call
+	inc.sp(-4)
+	mul.i32
+	set.x32 sp(3)
+	ret
+}
+inc(x: int32): void: function {
+.instructions: (11 bytes)
+	test.inline.function.cmpl:47: (11 bytes): return .result := void(x := x + 1);
+	dup.x32 sp(1)
+	load.i32
+	inc.i32(+1)
+	dup.x32 sp(2)
+	store.i32
+	ret
+}
+vec(x: int32, y: int32): Vec: function {
+.instructions: (7 bytes)
+	test.inline.function.cmpl:57: (7 bytes): return .result := {...};
+	test.inline.function.cmpl:57: (3 bytes): .result.x := x;
+	mov.x32 sp(3, 2)
+	test.inline.function.cmpl:57: (3 bytes): .result.y := y;
+	mov.x32 sp(4, 1)
+	ret
+}
+same(a: Vec): Vec: function {
+.instructions: (4 bytes)
+	test.inline.function.cmpl:62: (4 bytes): return .result := a;
+	mov.x64 sp(3, 1)
+	ret
+}
+dot(a: Vec, b: Vec): int32: function {
+.instructions: (26 bytes)
+	test.inline.function.cmpl:67: (26 bytes): return .result := a.x * b.x + a.y * b.y;
+	dup.x32 sp(2)
+	load.i32
+	dup.x32 sp(2)
+	load.i32
+	mul.i32
+	dup.x32 sp(3)
+	inc.i32(+4)
+	load.i32
+	dup.x32 sp(3)
+	inc.i32(+4)
+	load.i32
+	mul.i32
+	add.i32
+	set.x32 sp(4)
+	ret
+}
+apply(callback(x: int32): int32, value: int32): int32: function {
+.instructions: (13 bytes)
+	test.inline.function.cmpl:72: (13 bytes): return .result := callback(value);
+	load.z32
+	dup.x32 sp(2)
+	dup.x32 sp(4)
+	call
+	inc.sp(-4)
+	set.x32 sp(4)
+	ret
+}
+test(): int32: function {
+.instructions: (306 bytes)
+	test.inline.function.cmpl:76: (14 bytes): mutable a: int32 := sqr(next())
+	load.z32
+	load.ref <?> ;next(): int32
+	call
+	dup.x32 sp(0)
+	dup.x32 sp(1)
+	mul.i32
+	set.x32 sp(1)
+	test.inline.function.cmpl:77: (23 bytes): mutable b: int32 := first(next(), next())
+	load.z32
+	load.ref <?> ;next(): int32
+	call
+	load.z32
+	load.ref <?> ;next(): int32
+	call
+	dup.x32 sp(1)
+	mov.x32 sp(2, 0)
+	inc.sp(-8)
+	test.inline.function.cmpl:78: (12 bytes): mutable c: int32 := twice(a + b)
+	dup.x32 sp(1)
+	dup.x32 sp(1)
+	add.i32
+	dup.x32 sp(0)
+	dup.x32 sp(1)
+	add.i32
+	set.x32 sp(1)
+	test.inline.function.cmpl:79: (13 bytes): mutable d: int32 := thrice(c)
+	load.z32
+	dup.x32 sp(1)
+	load.ref <?> ;thrice(x: int32): int32
+	call
+	inc.sp(-4)
+	test.inline.function.cmpl:80: (48 bytes): mutable e: int32 := fact(4)
+	load.c32 4
+	dup.x32 sp(0)
+	load.c32 2
+	clt.i32
+	jz +13
+	load.c32 1
+	jmp +24
+	dup.x32 sp(0)
+	load.z32
+	dup.x32 sp(2)
+	inc.i32(-1)
+	load.ref <?> ;fact(n: int32): int32
+	call
+	inc.sp(-4)
+	mul.i32
+	set.x32 sp(1)
+	test.inline.function.cmpl:81: (18 bytes): inc(&e);
+	load.sp(+0)
+	dup.x32 sp(0)
+	load.i32
+	inc.i32(+1)
+	dup.x32 sp(1)
+	store.i32
+	inc.sp(-4)
+	test.inline.function.cmpl:82: (28 bytes): mutable v: Vec := same(vec(2, 3))
+	inc.sp(+8)
+	load.c32 2
+	load.c32 3
+	load.ref <?> ;vec(x: int32, y: int32): Vec
+	call
+	inc.sp(-8)
+	dup.x64 sp(0)
+	set.x64 sp(2)
+	test.inline.function.cmpl:83: (62 bytes): mutable f: int32 := dot(v, vec(4, 5))
+	inc.sp(+8)
+	load.c32 4
+	load.c32 5
+	load.ref <?> ;vec(x: int32, y: int32): Vec
+	call
+	inc.sp(-8)
+	load.sp(+8)
+	load.sp(+4)
+	dup.x32 sp(1)
+	load.i32
+	dup.x32 sp(1)
+	load.i32
+	mul.i32
+	dup.x32 sp(2)
+	inc.i32(+4)
+	load.i32
+	dup.x32 sp(2)
+	inc.i32(+4)
+	load.i32
+	mul.i32
+	add.i32
+	mov.x32 sp(4, 0)
+	inc.sp(-16)
+	test.inline.function.cmpl:84: (27 bytes): mutable g: int32 := apply(sqr, 3)
+	load.ref <?> ;sqr(x: int32): int32
+	load.c32 3
+	load.z32
+	dup.x32 sp(1)
+	dup.x32 sp(3)
+	call
+	inc.sp(-4)
+	mov.x32 sp(2, 0)
+	inc.sp(-8)
+	test.inline.function.cmpl:85: (26 bytes): mutable h: int32 := sqr(sqr(sqr(2)))
+	load.c32 2
+	dup.x32 sp(0)
+	dup.x32 sp(1)
+	mul.i32
+	set.x32 sp(1)
+	dup.x32 sp(0)
+	dup.x32 sp(1)
+	mul.i32
+	set.x32 sp(1)
+	dup.x32 sp(0)
+	dup.x32 sp(1)
+	mul.i32
+	set.x32 sp(1)
+	test.inline.function.cmpl:86: (35 bytes): return .result := a + b + c + d + e + f + g + h + calls;
+	dup.x32 sp(9)
+	dup.x32 sp(9)
+	add.i32
+	dup.x32 sp(8)
+	add.i32
+	dup.x32 sp(7)
+	add.i32
+	dup.x32 sp(6)
+	add.i32
+	dup.x32 sp(3)
+	add.i32
+	dup.x32 sp(2)
+	add.i32
+	dup.x32 sp(1)
+	add.i32
+	load.m32 <?> ;calls
+	add.i32
+	set.x32 sp(12)
+	inc.sp(-40)
+	ret
+}
+vec4f_a(v: float32): vec4f: function {
+.instructions: (13 bytes)
+	test.inline.function.cmpl:92: (13 bytes): return .result := {...};
+	test.inline.function.cmpl:92: (3 bytes): .result.x := v;
+	mov.x32 sp(2, 1)
+	test.inline.function.cmpl:92: (3 bytes): .result.y := v;
+	mov.x32 sp(3, 1)
+	test.inline.function.cmpl:92: (3 bytes): .result.z := v;
+	mov.x32 sp(4, 1)
+	test.inline.function.cmpl:92: (3 bytes): .result.w := v;
+	mov.x32 sp(5, 1)
+	ret
+}
+vec4f_b(v: float32): vec4f: function {
+.instructions: (11 bytes)
+	test.inline.function.cmpl:93: (11 bytes): return .result := vec4f(v, v, v, v);
+	dup.x32 sp(1)
+	dup.x32 sp(2)
+	dup.x32 sp(3)
+	dup.x32 sp(4)
+	set.x128 sp(6)
+	ret
+}
+
+---------- Globals:
+test.inline.function.cmpl:4: calls: int32(3)
+test.inline.function.cmpl:89: result: int32(343)
+test.inline.function.cmpl:95: a: vec4f({<?>(
+	x: float32(3.000000),
+	y: float32(3.000000),
+	z: float32(3.000000),
+	w: float32(3.000000))
+})
+test.inline.function.cmpl:96: b: vec4f({<?>(
+	x: float32(4.000000),
+	y: float32(4.000000),
+	z: float32(4.000000),
+	w: float32(4.000000))
+})
+*/

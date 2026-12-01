@@ -134,35 +134,59 @@ int ccGenCode(ccContext ctx, int debug);
  */
 symn ccLookup(ccContext ctx, symn scope, char *name);
 
-static symn staticBaseType(symn type) {
-	while (type != NULL && isTypename(type) && castOf(type) == CAST_vid) {
-		symn base = type->type;
-		if (base->size != type->size) {
-			break;
+/**
+ * The way a value of the given type is passed around, or the way the value of a variable is held:
+ *   CAST_ptr: references (ATTR_ref), except objects;
+ *   CAST_ptr: pointers, functions, unknown size and fixed size arrays, values of a record enumeration;
+ *   CAST_arr: slices; CAST_var: variants; CAST_obj: objects; CAST_val: records, dictionaries;
+ *   otherwise the cast of the type.
+ */
+ccKind refCast(symn sym);
+
+/**
+ * The kind of a new symbol: for variables, functions and aliases the cast is the cast of their type,
+ * see updateReference; a pointer cast makes them a reference.
+ */
+static inline ccKind symbolKind(ccKind kind) {
+	if ((kind & MASK_kind) != KIND_typ) {
+		if ((kind & MASK_cast) == CAST_ptr) {
+			kind |= ATTR_ref;
 		}
-		type = base;
+		kind &= ~MASK_cast;
 	}
-	return type;
+	return kind;
 }
 
-/// same as castOf forcing arrays to cast as reference
-static inline ccKind refCast(symn sym) {
-	ccKind got = castOf(staticBaseType(sym));
-	if (got == CAST_arr && isArrayType(sym)) {
-		symn len = sym->fields;
-		if (len == NULL || isStatic(len)) {
-			// pointer or fixed size array
-			return CAST_ptr;
-		}
+/// The kind of a symbol including its cast, as it is printed in the dumps.
+static inline ccKind kindOf(symn sym) {
+	return (sym->kind & ~MASK_cast) | (isTypename(sym) ? castOf(sym) : refCast(sym));
+}
+
+/**
+ * Update the cast of a variable, function or alias from its type, then
+ * mark the symbol as a reference (ATTR_ref) if it is one by its type:
+ *   typename: pointer, function, object, enumeration of records or references.
+ *   variable, alias: its type is a reference.
+ */
+static inline void updateReference(symn sym) {
+	if (!isTypename(sym) && sym->type != NULL) {
+		// variable, function, alias: the cast of the type
+		sym->kind &= ~MASK_cast;
+		sym->kind |= sym->type == sym ? CAST_val : castOf(sym->type);
 	}
-	if (got == CAST_enm && isEnumType(sym)) {
-		got = refCast(sym->type);
-		if (got == CAST_val) {
-			// values of a record enumeration are references to the elements of the values table
-			return CAST_ptr;
-		}
+	ccKind cast = isTypename(sym) && !isEnumType(sym) ? castOf(sym) : refCast(sym);
+	if (cast == CAST_ptr || cast == CAST_obj) {
+		sym->kind |= ATTR_ref;
 	}
-	return got;
+}
+
+/// Make the variable a reference to a value, or reset it to be a reference only if its type is one.
+static inline void setReference(symn variable, int reference) {
+	variable->kind &= ~(MASK_cast | ATTR_ref);
+	updateReference(variable);
+	if (reference) {
+		variable->kind |= ATTR_ref;
+	}
 }
 
 /// Values of an enumeration with a record, object or function base type are references, keeping the enumeration type.
@@ -188,9 +212,14 @@ symn enumValues(symn type);
 /// The hidden static array containing the names of the values of an enumeration, in declaration order.
 symn enumNames(symn type);
 
-/// Check if the symbol is a dictionary type: `Value name[Key]`.
-/// A dictionary is a record of: reference to the values, length, reference to the keys.
-int isDictType(symn sym);
+/// Check if the parameter collects the remaining arguments of the call: `void print(variant values...)`.
+/// The type of the parameter is a slice named `...`, created by the declaration.
+int isVariadic(symn param);
+
+/// Offset of the keys of a dictionary inside its data, the keys are stored after the values.
+static inline size_t dictKeysOffset(size_t valuesSize) {
+	return (valuesSize + 7) & ~(size_t) 7;
+}
 
 /// The type of the values of a dictionary type.
 symn dictValueType(symn type);
@@ -248,7 +277,7 @@ static inline int isFiltered(symn sym, ccKind filter) {
 		return 1;
 	}
 	ccKind filterCast = filter & MASK_cast;
-	if (filterCast != 0 && (sym->kind & MASK_cast) != filterCast) {
+	if (filterCast != 0 && castOf(sym) != filterCast) {
 		return 1;
 	}
 	return 0;

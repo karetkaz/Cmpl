@@ -89,6 +89,7 @@ object.type(this: object): typename # @builtin
 function # @builtin
 null # @builtin
 int
+string # @builtin
 inline # @builtin
 inline.i32 # @builtin
 inline.i32.neg # @builtin
@@ -1458,6 +1459,7 @@ scalar
 Polynomial # Polynomial with `float64` coefficients, the coefficient at index `i` belongs to the term of degree `i`
 Polynomial.coefficients
 Polynomial.capacity
+Polynomial.degree
 Polynomial.c_zero
 Polynomial.c_unit
 Polynomial.write(this: Polynomial, writer: TextWriter): void

@@ -9,7 +9,7 @@ struct Timezone {
 	/// Offset east of UTC at `timestamp` (ignores DST flag).
 	static Duration offset(Timezone zone!, Timestamp timestamp) {
 		bool isDaylightSaving;
-		return zone.offset(zone, timestamp, &isDaylightSaving);
+		return zone.offset(timestamp, &isDaylightSaving);
 	}
 
 	/// UTC timezone (offset always zero)

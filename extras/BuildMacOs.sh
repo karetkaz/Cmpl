@@ -19,13 +19,8 @@ if [ -n "$BIN_EMC" ]; then
 	$CMPL_HOME/extras/web/testsGen.sh>"$BIN_EMC/../tests.js"
 fi
 
-if [ -n "$CMPL_DOC" ] && ! $CMPL_BIN/cmpl -doc/a -dump.md "$CMPL_DOC" "$CMPL_BIN/libFile.dylib" "$CMPL_BIN/libGfx.dylib" "cmplDoc/Cmpl.cmpl"; then
+if [ -n "$CMPL_DOC" ] && ! $CMPL_BIN/cmpl -doc/a -dump.md "$CMPL_DOC" "$CMPL_BIN/libFile.dylib" "$CMPL_BIN/libGfx.dylib" "cmplStd/test/Cmpl.cmpl"; then
 	echo "failed to generate documentation"
-	exit 1
-fi
-
-if ! $CMPL_BIN/cmpl -profile -ast -asm -doc/a -dump.json "$CMPL_BIN/../cmpl.json" "$CMPL_BIN/libFile.dylib" "$CMPL_BIN/libGfx.dylib" "cmplDoc/Cmpl.cmpl"; then
-	echo "failed to generate json export"
 	exit 1
 fi
 
@@ -35,17 +30,17 @@ if [ -n "$CMPL_API" ] && ! $CMPL_BIN/cmpl -dump.scite "$CMPL_API" "$CMPL_BIN/lib
 	exit 1
 fi
 
+# dump symbols, assembly, syntax tree and global variables
 TEST_FLAGS="$(echo -X+steps+fold+fast-stdin-glob-offsets -api/A/d/p -asm/n/s -ast -doc -use)"
-if ! $CMPL_BIN/cmpl -debug/G/M $TEST_FLAGS -log/d/15 "$CMPL_BIN/test-std.cmpl" "cmplStd/test/test.cmpl"; then
+if ! $CMPL_BIN/cmpl $TEST_FLAGS -debug/G/M -log/d/15 "$CMPL_BIN/test.cmpl" -dump.ast.xml "$CMPL_BIN/test.xml" "$CMPL_BIN/libFile.dylib" "$CMPL_BIN/libGfx.dylib" "cmplStd/test/test.cmpl"; then
 	echo "main test failed: $TEST_FLAGS"
 	exit 1
 fi
 
-# dump symbols, assembly, syntax tree and global variables
-$CMPL_BIN/cmpl -debug/G/M $TEST_FLAGS -log/d/15 "$CMPL_BIN/test.cmpl" -dump.ast.xml "$CMPL_BIN/test.xml" "$CMPL_BIN/libFile.dylib" "$CMPL_BIN/libGfx.dylib" "cmplStd/test/test.cmpl"
-$CMPL_BIN/cmpl -X-offsets -api/A/d/p -doc -log/d "$CMPL_BIN/test.api.cmpl" "$CMPL_BIN/libFile.dylib" "$CMPL_BIN/libGfx.dylib" "cmplStd/test/test.cmpl"
-$CMPL_BIN/cmpl -X-offsets -asm/A/d/p/n/s -log/d "$CMPL_BIN/test.asm.cmpl" "$CMPL_BIN/libFile.dylib" "$CMPL_BIN/libGfx.dylib" "cmplStd/test/test.cmpl"
-$CMPL_BIN/cmpl -profile/t/P/G/M $TEST_FLAGS -dump.json "$CMPL_BIN/test.json" "$CMPL_BIN/libFile.dylib" "$CMPL_BIN/libGfx.dylib" "cmplStd/test/test.cmpl"
+if ! $CMPL_BIN/cmpl $TEST_FLAGS -profile/t/P/G/M -dump.json "$CMPL_BIN/test.json" "$CMPL_BIN/libFile.dylib" "$CMPL_BIN/libGfx.dylib" "cmplStd/test/test.cmpl"; then
+	echo "main test failed: $TEST_FLAGS"
+	exit 1
+fi
 
 TEST_FLAGS=-X-stdin+steps-offsets+native
 read -rsn1 -p "press T or enter to run in test mode, R for normal run, C to compile only, any other key to skip testing: "
@@ -72,15 +67,14 @@ esac
 
 TEST_FILES="$CMPL_HOME/cmplFile/test/*.cmpl"
 
-TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/cmplDoc/*.cmpl)"
-TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/cmplDoc/**/*.cmpl)"
-
 TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/cmplStd/test/*.cmpl)"
-TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/cmplStd/test/**/*.cmpl)"
-TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/cmplStd/test/extra/**/*.cmpl)"
+TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/cmplStd/test/doc/*.cmpl)"
+TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/cmplStd/test/doc/*/*.cmpl)"
+TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/cmplStd/test/regr/*.cmpl)"
+TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/cmplStd/test/unit/*/*.cmpl)"
 
 TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/cmplGfx/test/*.cmpl)"
-TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/cmplGfx/test/**/*.cmpl)"
+TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/cmplGfx/test/*/*.cmpl)"
 
 TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/wip/cmplStd/test/*.cmpl)"
 TEST_FILES="$TEST_FILES $(echo $CMPL_HOME/wip/cmplStd/test/**/*.cmpl)"

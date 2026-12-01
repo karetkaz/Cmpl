@@ -54,7 +54,7 @@ static inline void addLength(ccContext ctx, symn sym, astn init) {
 
 	// add static length to array
 	enter(ctx, NULL, NULL);
-	ccKind kind = ATTR_stat | KIND_def | refCast(ctx->type_int);
+	ccKind kind = ATTR_stat | KIND_def;
 	symn length = install(ctx, "length", kind, ctx->type_int->size, ctx->type_int, init);
 	if (length != NULL) {
 		length->doc = type_doc_builtin;
@@ -497,7 +497,7 @@ static int isDictKeyType(symn type) {
 static symn dictBackingArray(ccContext ctx, symn ref, const char *name, symn element, size_t length) {
 	size_t elementSize = isFixedSizeArray(element) ? element->size : refSize(element);
 	symn arr = newSymn(ctx, ATTR_stat | KIND_typ | CAST_arr);
-	symn var = newSymn(ctx, KIND_var | CAST_val | (ref->kind & ATTR_mut));
+	symn var = newSymn(ctx, KIND_var | (ref->kind & ATTR_mut));
 
 	addLength(ctx, arr, intNode(ctx, length));
 	var->file = arr->file = ref->file;
@@ -508,6 +508,7 @@ static symn dictBackingArray(ccContext ctx, symn ref, const char *name, symn ele
 	arr->type = element;
 	var->owner = ref;
 	var->type = arr;
+	updateReference(var);
 
 	var->size = arr->size = length * elementSize;
 	var->offs = padOffset(ref->size, 8);
@@ -544,9 +545,9 @@ static void dictInitMember(ccContext ctx, astn list, astn member, astn value) {
  *   d.keys[0] = "a"; d.values[0] = 3;
  *   d.keys[1] = "b"; d.values[1] = 1;
  *   d.keys[2] = "c"; d.values[2] = 2;
- *   d = {values: d.values, length: 3, keys: d.keys};
+ *   d = {data: d.values, length: 3};
  * }
- * the hidden arrays of the keys and values are appended to the storage of the variable.
+ * the hidden arrays of the values and the keys are appended to the storage of the variable, the values first.
  */
 static astn expandInitializerDict(ccContext ctx, astn variable, astn initializer, astn list) {
 	symn type = variable->type;
@@ -574,29 +575,27 @@ static astn expandInitializerDict(ccContext ctx, astn variable, astn initializer
 		length += 1;
 	}
 
-	symn valuesRef = type->fields;
-	symn lengthRef = valuesRef->next;
-	symn keysRef = lengthRef->next;
-	astn lengthNode = castTo(ctx, intNode(ctx, length), ctx->type_int);
-	lengthNode->file = initializer->file;
-	lengthNode->line = initializer->line;
 	if (length == 0) {
 		// empty dictionary: `{}`
-		astn noValues = lnkNode(ctx, ctx->null_ref);
-		astn noKeys = lnkNode(ctx, ctx->null_ref);
-		noValues->file = noKeys->file = initializer->file;
-		noValues->line = noKeys->line = initializer->line;
-		dictInitMember(ctx, list, dictMemberNode(ctx, ref, valuesRef, 0), noValues);
-		dictInitMember(ctx, list, dictMemberNode(ctx, ref, lengthRef, 0), lengthNode);
-		dictInitMember(ctx, list, dictMemberNode(ctx, ref, keysRef, 0), noKeys);
+		astn empty = opNode(ctx, ctx->type_vid, INIT_set, lnkNode(ctx, ref), lnkNode(ctx, ctx->null_ref));
+		empty->file = empty->op.lhso->file = empty->op.rhso->file = initializer->file;
+		empty->line = empty->op.lhso->line = empty->op.rhso->line = initializer->line;
+		addTail(list, expand2Statement(ctx, empty, 0));
 		return list;
 	}
 
+	// the keys are stored after the values, in the same block
 	symn values = dictBackingArray(ctx, ref, "values", valueType, length);
 	symn keys = dictBackingArray(ctx, ref, "keys", keyType, length);
-	dictInitMember(ctx, list, dictMemberNode(ctx, ref, valuesRef, 0), dictMemberNode(ctx, ref, values, 1));
-	dictInitMember(ctx, list, dictMemberNode(ctx, ref, lengthRef, 0), lengthNode);
-	dictInitMember(ctx, list, dictMemberNode(ctx, ref, keysRef, 0), dictMemberNode(ctx, ref, keys, 1));
+	keys->offs = values->offs + dictKeysOffset(values->size);
+	ref->size = keys->offs + keys->size;
+
+	// dictionary = dictionary.values; the length is the length of the hidden array
+	astn block = dictMemberNode(ctx, ref, values, 1);
+	astn slice = opNode(ctx, ctx->type_vid, INIT_set, lnkNode(ctx, ref), block);
+	slice->file = slice->op.lhso->file = ref->file;
+	slice->line = slice->op.lhso->line = ref->line;
+	addTail(list, expand2Statement(ctx, slice, 0));
 
 	int byName = isStringType(keyType);
 	int implicitValues = 0;
@@ -729,7 +728,7 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 		// View views[] = { Button {...}, ... }
 		variable->type = initializer->type;
 	}
-	if (variable->type != NULL && isDictType(variable->type)) {
+	if (variable->type != NULL && isAssociativeArray(variable->type)) {
 		// dictionary: `int d[string] = {key: value, ...}`
 		return expandInitializerDict(ctx, variable, initializer, list);
 	}
@@ -949,10 +948,11 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 			}
 
 			// hidden index variable of the lowered loop
-			symn idx = newSymn(ctx, KIND_var | ATTR_mut | CAST_i32);
+			symn idx = newSymn(ctx, KIND_var | ATTR_mut);
 			astn idxDecl = lnkNode(ctx, idx);
 			idx->name = tag_name_temp;
 			idx->type = prm->type != NULL ? prm->type : ctx->type_int;
+			updateReference(idx);
 			idx->size = idx->type->size;
 			idx->init = intNode(ctx, seeds);
 			idx->unit = ctx->unit;
@@ -1008,10 +1008,11 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 		}
 
 		// hidden index variable of the lowered loop
-		symn idx = newSymn(ctx, KIND_var | ATTR_mut | CAST_i32);
+		symn idx = newSymn(ctx, KIND_var | ATTR_mut);
 		astn idxDecl = lnkNode(ctx, idx);
 		idx->name = tag_name_temp;
 		idx->type = ctx->type_int;
+		updateReference(idx);
 		idx->size = ctx->type_int->size;
 		idx->init = intNode(ctx, 0);
 		idx->unit = ctx->unit;
@@ -1045,6 +1046,7 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 			astn tmpDecl = lnkNode(ctx, tmp);
 			tmp->name = tag_name_temp;
 			tmp->type = elem;
+			updateReference(tmp);
 			tmp->size = refSize(elem);
 			tmp->unit = ctx->unit;
 			tmp->file = variable->file;
@@ -1178,7 +1180,7 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 			// then assign it to the slice or pointer
 			size_t initSize = length * refSize(type->type);
 			symn arr = newSymn(ctx, ATTR_stat | KIND_typ | CAST_arr);
-			symn var = newSymn(ctx, KIND_var | CAST_val | (ref->kind & ATTR_mut));
+			symn var = newSymn(ctx, KIND_var | (ref->kind & ATTR_mut));
 
 			addLength(ctx, arr, intNode(ctx, length));
 			var->file = arr->file = variable->file;
@@ -1188,6 +1190,7 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 			arr->type = type->type;
 			var->owner = ref;
 			var->type = arr;
+			updateReference(var);
 
 			var->size = arr->size = initSize;
 			var->offs = ref->size;
@@ -1356,7 +1359,7 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 		astn defInit = NULL;
 		if (spreadZero) {
 			// {...0}: zero the member, bypassing the default initializers
-			switch (castOf(field)) {
+			switch (refCast(field)) {
 				case CAST_obj:
 					if (!isOptional(field)) {
 						error(ctx->rt, variable->file, variable->line, ERR_UNINITIALIZED_MEMBER, linkOf(variable, 0), field);
@@ -1410,7 +1413,7 @@ static astn expandInitializerObj(ccContext ctx, astn variable, astn initializer,
 				defInit = field->type->init;
 			}
 
-			if (defInit == NULL && castOf(field) == CAST_val && !isArrayType(field->type)
+			if (defInit == NULL && refCast(field) == CAST_val && !isArrayType(field->type)
 					&& isDefaultInitializable(ctx, field->type)) {
 				// nested record with default initializers: expand recursively
 				astn fld = opNode(ctx, NULL, OPER_dot, variable, lnkNode(ctx, field));
@@ -2083,8 +2086,7 @@ static astn parameters(ccContext ctx, symn returns, astn function) {
 		if (castOf(parameter->type) == CAST_arr) {
 			if (refCast(parameter) == CAST_val) {
 				parameter->size = vm_ref_size;
-				parameter->kind &= ~MASK_cast;
-				parameter->kind |= CAST_ptr;
+				setReference(parameter, 1);
 			}
 		}
 
@@ -2106,15 +2108,14 @@ static astn parameters(ccContext ctx, symn returns, astn function) {
 				}
 
 				arr->kind = ATTR_stat | KIND_typ | CAST_arr;
+				arr->name = type_name_varg;
 				arr->offs = vmOffset(ctx->rt, arr);
 				arr->type = parameter->type;
 				parameter->size = arr->size;
 				parameter->type = arr;
 				arg->type = arr;
 
-				parameter->kind &= ~MASK_cast;
-				parameter->kind |= CAST_arr;
-				parameter->kind |= ARGS_varg;
+				setReference(parameter, 0);
 			}
 			break;
 		}
@@ -2203,7 +2204,8 @@ static astn declaration(ccContext ctx, ccKind attr, astn *args, const char* doc)
 				debug(ctx->rt, def->file, def->line, "Creating virtual method for: %T", def);
 				symn impl = declare(ctx, KIND_fun | attr, tag, type, params, doc);
 				def->init = lnkNode(ctx, impl);
-				def->kind = KIND_var | CAST_ptr;
+				def->kind = KIND_var | ATTR_ref;
+				updateReference(def);
 				def->size = vm_ref_size;
 				def = impl;
 			}
@@ -2324,7 +2326,7 @@ static astn declaration(ccContext ctx, ccKind attr, astn *args, const char* doc)
 	}
 
 	if (dictKey != NULL) {
-		// dictionary: a record with the references to the values and the keys
+		// dictionary: an array with keys
 		if (dimensionCount > 1) {
 			error(ctx->rt, tag->file, tag->line, ERR_INVALID_DICT_DIMENSION, tag);
 		}
@@ -2441,7 +2443,7 @@ static astn declaration(ccContext ctx, ccKind attr, astn *args, const char* doc)
 				// so create a static variable with the value, then use it to initialize the member (same as for methods).
 				// fixed size arrays are values: `int member[3] = {1, 2, 3};`
 				int isArray = isFixedSizeArray(type);
-				ccKind kind = (def->kind & MASK_attr) | ATTR_stat | KIND_var | (isArray ? CAST_val : refCast(type));
+				ccKind kind = (def->kind & MASK_attr & ~ATTR_ref) | ATTR_stat | KIND_var;
 				symn value = install(ctx, tag_name_temp, kind, isArray ? type->size : 0, type, NULL);
 				astn valueTag = lnkNode(ctx, value);
 				valueTag->file = tag->file;
@@ -2463,11 +2465,11 @@ static astn declaration(ccContext ctx, ccKind attr, astn *args, const char* doc)
 				init->file = tag->file;
 				init->line = tag->line;
 			} else {
-				if (isStatement && copyable && !optional && castOf(def) == CAST_ptr && !isStatic(def)) {
+				if (isStatement && copyable && !optional && refCast(def) == CAST_ptr && !isStatic(def)) {
 					// reference initialized with a literal: `Inner value! = {...};`
 					// there is no instance to reference, so the variable becomes the value itself,
 					// same as for static references: `static Inner value! = {...};`
-					def->kind = (def->kind & ~MASK_cast) | refCast(type);
+					setReference(def, 0);
 					def->size = type->size;
 				}
 				init = expandInitializer(ctx, def, init);
@@ -2576,6 +2578,7 @@ static astn declare_alias(ccContext ctx, ccKind attr, astn doc) {
 	skipToken(ctx, ASGN_set, 1);
 	astn init = initializer(ctx, NULL);
 	symn params = leave(ctx, KIND_fun, vm_stk_align, 0, NULL, NULL);
+	symn resultVar = NULL;	// result of an inline with a body is a variable, can not be inlined
 	if (init == NULL) {
 		dbgTraceAst(init);
 		return NULL;
@@ -2611,7 +2614,8 @@ static astn declare_alias(ccContext ctx, ccKind attr, astn doc) {
 			params->type = type;
 			params->size = type->size;
 			params->init = type->init;
-			params->kind = ARGS_inln | KIND_var;
+			params->kind = KIND_var;
+			resultVar = params;
 		}
 		init = expandInitializer(ctx, params, init);
 		for (astn n = init->stmt.stmt; n != NULL; n = n->next) {
@@ -2649,7 +2653,7 @@ static astn declare_alias(ccContext ctx, ccKind attr, astn doc) {
 			params->type = type;
 			params->size = refSize(type);
 			params->init = type->init;
-			params->kind = (params->kind & ~MASK_cast) | refCast(type);
+			setReference(params, refCast(type) == CAST_ptr);
 		}
 		for (symn param = params; param != NULL; param = param->next) {
 			int usages = 0;
@@ -2659,7 +2663,7 @@ static astn declare_alias(ccContext ctx, ccKind attr, astn doc) {
 				}
 			}
 
-			if (!(param->kind & ARGS_inln) && (isInline(param) || usages < 2)) {
+			if (param != resultVar && (isInline(param) || usages < 2)) {
 				// mark parameter as inline if it was not used more than once
 				param->kind = (param->kind & ~MASK_kind) | KIND_def;
 			}
@@ -2800,8 +2804,9 @@ static astn declare_record(ccContext ctx, ccKind attr, const char* doc) {
 	type->kind |= ATTR_stat;
 	if (expose) {
 		// HACK: convert the type into a variable of its own type ...?
-		type->kind = KIND_var | CAST_val;
+		type->kind = KIND_var;
 		type->type = type;
+		updateReference(type);
 
 		for (symn field = type->fields; field != fields; field = field->next) {
 			symn link = install(ctx, field->name, KIND_def, 0, field->type, field->tag);
@@ -2828,7 +2833,7 @@ static symn declareEnumTable(ccContext ctx, astn at, const char *name, symn elem
 	astn tag = tagNode(ctx, name);
 	tag->file = at->file;
 	tag->line = at->line;
-	return declare(ctx, ATTR_stat | KIND_var | CAST_val, tag, array, NULL, NULL);
+	return declare(ctx, ATTR_stat | KIND_var, tag, array, NULL, NULL);
 }
 
 /// Initialize a static table of an enumeration with the collected values.
@@ -2869,7 +2874,7 @@ static symn enumFunction(ccContext ctx, astn tok) {
 	symn params = leave(ctx, KIND_fun, vm_stk_align, 0, NULL, NULL);
 
 	symn function = newSymn(ctx, KIND_typ);
-	function->kind = ATTR_stat | KIND_typ | CAST_ptr;
+	function->kind = ATTR_stat | ATTR_ref | KIND_typ | CAST_ptr;
 	function->offs = vmOffset(ctx->rt, function);
 	function->name = ctx->type_fun->name;
 	function->size = ctx->type_fun->size;
@@ -2957,7 +2962,7 @@ static astn declare_enum(ccContext ctx, const char* doc) {
 
 	if (values != NULL && type != NULL) {
 		astn countInit = castTo(ctx, intNode(ctx, length), ctx->type_int);
-		symn count = install(ctx, "length", ATTR_stat | KIND_def | refCast(ctx->type_int), 0, ctx->type_int, countInit);
+		symn count = install(ctx, "length", ATTR_stat | KIND_def, 0, ctx->type_int, countInit);
 		if (count != NULL) {
 			count->doc = type_doc_builtin;
 		}
@@ -2973,7 +2978,7 @@ static astn declare_enum(ccContext ctx, const char* doc) {
 		}
 
 		// enumeration values are documented public symbols
-		symn member = declare(ctx, ATTR_stat | KIND_def | CAST_val, id, base, NULL, id->id.name);
+		symn member = declare(ctx, ATTR_stat | KIND_def, id, base, NULL, id->id.name);
 
 		if (isRecord) {
 			if (id == prop) {
@@ -3013,8 +3018,9 @@ static astn declare_enum(ccContext ctx, const char* doc) {
 			}
 			struct symNode function = {0};
 			function.name = member->name;
-			function.kind = KIND_var | CAST_ptr;
+			function.kind = KIND_var | ATTR_ref;
 			function.type = ctx->type_fun;
+			updateReference(&function);
 			function.params = signature;
 			symn linked = linkOf(value, 1);
 			if (linked == NULL || !isFunction(linked) || !canAssign(ctx, &function, value, 0)) {
@@ -3765,7 +3771,7 @@ symn ccAddCall(ccContext ctx, vmError call(nfcContext), const char *proto) {
 	init->opc.code = opc_nfc;
 	init->opc.args = nfcPos;
 
-	sym->kind = ATTR_stat | KIND_def | (sym->kind & ATTR_mut);
+	sym->kind = ATTR_stat | KIND_def | (sym->kind & (ATTR_mut | ATTR_ref | MASK_cast));
 	sym->init = init;
 
 	// update the native call
@@ -3778,7 +3784,7 @@ symn ccAddCall(ccContext ctx, vmError call(nfcContext), const char *proto) {
 
 	if (isInvokable(sym)) {
 		init->type = sym->params->type;
-		sym->params->kind = (sym->params->kind & MASK_attr) | KIND_def;
+		sym->params->kind = (sym->params->kind & (MASK_attr | MASK_cast)) | KIND_def;
 		for (symn param = sym->params->next; param != NULL; param = param->next) {
 			// TODO: param->kind = (param->kind & MASK_attr) | KIND_def;
 			param->tag = NULL;

@@ -359,6 +359,8 @@ span.expander {
 .syms>div.builtin>div.title-node>a { text-decoration:none; }
 .syms:not(.private)>div.private { display: none; }
 .syms:not(.library)>div.library { display: none; }
+.syms:not(.comment)>div.comment { display: none; }
+.syms:not(.example)>div.example>div.CodeMirror { display: none; }
 .syms:not(.details)>div.comment>div.title-node { display: none; }
 .syms:not(.details)>div:not(.details)>div.argument { display: none; }
 .syms:not(.details)>div:not(.details)>div:not(.argument).details { display: none; }
@@ -368,6 +370,10 @@ span.expander {
 .syms:not(.private) span.filter-private:before { content: ' x '; }
 .syms span.filter-library:before { content: ' ✓ ';}
 .syms:not(.library) span.filter-library:before { content: ' x '; }
+.syms span.filter-comment:before { content: ' ✓ ';}
+.syms:not(.comment) span.filter-comment:before { content: ' x '; }
+.syms span.filter-example:before { content: ' ✓ ';}
+.syms:not(.example) span.filter-example:before { content: ' x '; }
 .syms span.filter-details:before { content: ' ✓ ';}
 .syms:not(.details) span.filter-details:before { content: ' x '; }
 

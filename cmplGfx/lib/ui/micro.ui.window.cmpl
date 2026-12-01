@@ -36,14 +36,14 @@ static struct Window {
 		static bool dispatch(WindowData window&, Widget widget, int32 action, int32 button, int32 x, int32 y) {
 			if (widget.parent == null) {
 				// widget was not created, so create it first
-				widget.onCreate(widget, widget);
+				widget.onCreate(widget);
 			}
 			if (action == Window.WINDOW_INIT) {
 				return true;
 			}
 			if (action == Window.WINDOW_CLOSE) {
 				// TODO: implement reference counted gc
-				widget.onDestroy(widget);
+				widget.onDestroy();
 				widget.destroy();
 				return false;
 			}
@@ -85,7 +85,7 @@ static struct Window {
 					x: x - window.rect.x0,
 					y: y - window.rect.y0,
 				};
-				return widget.onTouchEvent(widget, window.rect, event) != View.State.ignored;
+				return widget.onTouchEvent(window.rect, event) != View.State.ignored;
 			}
 			if (action == Window.MOUSE_MOTION) {
 				int32 lastX = window.lastX;
@@ -111,7 +111,7 @@ static struct Window {
 					dx: x - lastX,
 					dy: y - lastY,
 				};
-				return widget.onTouchEvent(widget, window.rect, event) != View.State.ignored;
+				return widget.onTouchEvent(window.rect, event) != View.State.ignored;
 			}
 			if (action == Window.MOUSE_RELEASE) {
 				window.releaseTimeout = Window.timeoutMax;
@@ -134,7 +134,7 @@ static struct Window {
 					x: x - window.rect.x0,
 					y: y - window.rect.y0,
 				};
-				return widget.onTouchEvent(widget, window.rect, event) != View.State.ignored;
+				return widget.onTouchEvent(window.rect, event) != View.State.ignored;
 			}
 
 			if (action == Window.KEY_PRESS) {
@@ -157,7 +157,7 @@ static struct Window {
 					key: button,
 					chr: x,
 				};
-				return widget.onKeyEvent(widget, event) != View.State.ignored;
+				return widget.onKeyEvent(event) != View.State.ignored;
 			}
 			if (action == Window.KEY_RELEASE) {
 				window.isShift = (y & Window.KEY_MASK_SHIFT) != 0;
@@ -174,7 +174,7 @@ static struct Window {
 				};
 				window.key = 0;
 				window.repeat = 0;
-				return widget.onKeyEvent(widget, event) != View.State.ignored;
+				return widget.onKeyEvent(event) != View.State.ignored;
 			}
 
 			if (action == Window.EVENT_TIMEOUT) {
@@ -191,7 +191,7 @@ static struct Window {
 						x: x - window.rect.x0,
 						y: y - window.rect.y0,
 					};
-					return widget.onTouchEvent(widget, window.rect, event) != View.State.ignored;
+					return widget.onTouchEvent(window.rect, event) != View.State.ignored;
 				}
 			}
 
@@ -210,7 +210,7 @@ static struct Window {
 			Rect rect& = window.rect;
 			if (widget.measure) {
 				rect.setSize(offs.width(), offs.height());
-				widget.onMeasure(widget, &rect);
+				widget.onMeasure(&rect);
 				widget.measure = false;
 			}
 
@@ -275,8 +275,8 @@ static struct Window {
 			return Window.timeoutMax;
 		}
 		Rect rect = {};
-		widget.onCreate(widget, widget);
-		widget.onMeasure(widget, &rect);
+		widget.onCreate(widget);
+		widget.onMeasure(&rect);
 		Image offscreen = Image(rect.width(), rect.height(), 32);
 		show(offscreen, onEvent, widget);
 		offscreen.destroy();

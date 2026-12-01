@@ -1,0 +1,41 @@
+/** ## Static expressions
+When `static` is used as a function, its argument is evaluated by the compiler,
+and the expression is replaced with the resulting value: `int n = static(a + 9);`
+
+The same rules apply as for the constant expressions,
+only literals, inline expressions, enumerated values, static constants and [pure functions](#pure-functions) can be used.
+- it has a single argument, the type of the expression is the type of the argument.
+- if the argument can not be evaluated at compile-time, a compilation error is reported, instead of evaluating it at run-time.
+- only boolean, integer and floating point values can be evaluated.
+- it is evaluated when the code is generated, so the size of every record is known, and the static constants can be used.
+- inside the unreachable block of a `static if`, the expression is not evaluated.
+
+It can be used to ensure that an expensive expression is not evaluated at run-time.
+*/
+
+/// **Example**
+inline "*example";
+
+int32 exprStaticSum!(int32 n) {
+	int32 result = 0;
+	for (int32 i = 1; i <= n; i += 1) {
+		result += i;
+	}
+	return result;
+}
+
+inline exprStaticCount = 91;
+
+// evaluated by the compiler
+int32 exprStaticValue = static(exprStaticCount + 9);
+int32 exprStaticTotal = static(exprStaticSum(exprStaticCount + 9));
+
+int32 exprStaticScale(int32 value) {
+	// the generated code contains only the value: 5050
+	return value * static(exprStaticSum(100));
+}
+
+assert(exprStaticValue == 100);
+assert(exprStaticTotal == 5050);
+assert(exprStaticScale(2) == 10100);
+// int32 exprStaticError = static(exprStaticValue + 9);   // compilation error: variables are not constants

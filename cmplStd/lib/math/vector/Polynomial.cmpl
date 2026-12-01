@@ -4,6 +4,7 @@ inline scalar = float64;  // fixme: declare inside Polynomial
 struct Polynomial/*(typename scalar)*/: TextWriter.Writeable {
 	scalar coefficients[*];
 	int capacity;
+	int degree;
 
 	enum: scalar {
 		c_zero: 0,
@@ -64,6 +65,7 @@ struct Polynomial/*(typename scalar)*/: TextWriter.Writeable {
 			// fixme: coefficients: pointer.alloc(null, capacity * sizeof(scalar));
 			coefficients: coefficients,
 			capacity: capacity,
+			degree: -1,
 		};
 
 		for (int i = 0; i < values.length; i += 1) {
@@ -77,12 +79,15 @@ struct Polynomial/*(typename scalar)*/: TextWriter.Writeable {
 
 	/// Compute the degree of the polynomial
 	static int degree(Polynomial this) {
+		if (this.degree >= 0) {
+			return this.degree;
+		}
 		for (int i = this.capacity - 1; i > 0; i -= 1) {
 			if (this.coefficients[i] != c_zero) {
-				return i;
+				return this.degree = i;
 			}
 		}
-		return 0;
+		return this.degree = 0;
 	}
 
 	/// Get the nth coefficient of the polynomial
@@ -99,6 +104,7 @@ struct Polynomial/*(typename scalar)*/: TextWriter.Writeable {
 		assert(index >= 0, "negative index", index);
 		assert(index < this.capacity, "invalid index");
 		this.coefficients[index] = value;
+		this.degree = -1;
 		return this;
 	}
 

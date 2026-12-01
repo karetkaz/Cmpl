@@ -28,11 +28,9 @@ extern const char *const tag_name_temp;
 extern const char *const tag_name_result;
 extern const char *const tag_enum_values;     // ".values": static array with the values of an enumeration
 extern const char *const tag_enum_names;      // ".names": static array with the names of the values of an enumeration
-extern const char *const type_name_map;       // ".dict": name of the dictionary types: `Value name[Key]`
-extern const char *const tag_dict_values;     // ".dict.values": reference to the values of a dictionary
-extern const char *const tag_dict_keys;       // ".dict.keys": reference to the keys of a dictionary
-extern const char *const tag_dict_lookup;     // ".dictLookup": lookup the value of a dictionary by a string key
-extern const char *const tag_dict_lookup_int; // ".dictLookupInt": lookup the value of a dictionary by an integer key
+extern const char *const type_name_varg;      // "...": name of the slice type collecting the variable arguments: `Type name...`
+extern const char *const tag_dict_keys;       // ".dict.keys": type of the keys of a dictionary
+extern const char *const tag_dict_lookup;     // ".dictLookup": lookup the value of a dictionary by a string or an integer key
 
 extern const char *const sys_try_exec;
 
@@ -144,10 +142,9 @@ struct ccContextRec {
 	symn libc_try;        // recover(pointer args, void action(pointer args));
 	symn libc_mem;        // pointer.alloc(pointer old, int size);
 	symn libc_new;        // object.create(typename type);
-	symn libc_enm;        // .enumLookup(typename type, char name[], bool required);
 	symn libc_ini;        // object.init(typename type, pointer memory);
-	symn libc_map;        // .dictLookup(pointer dict, typename type, char key[], bool required);
-	symn libc_map_int;    // .dictLookupInt(pointer dict, typename type, int64 key, bool required);
+	symn libc_map_str;    // .dictLookup(char dict[], typename type, char key[], bool required);
+	symn libc_map_int;    // .dictLookup(char dict[], typename type, int64 key, bool required);
 	symn libc_obj_as;     // object.as(this, type): the result is typed by the `type` argument
 	symn libc_var_as;     // variant.as(var, type): the result is typed by the `type` argument
 	symn libc_obj_as_opt; // object.asOptional(this, type): null if the object is not an instance of the type, used for optional targets

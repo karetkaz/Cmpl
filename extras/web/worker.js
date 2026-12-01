@@ -89,6 +89,7 @@ onmessage = function(event) {
 						const blob = new Blob([content], {type: 'application/octet-stream'});
 						result.dump = URL.createObjectURL(blob);
 						result.path = data.dump;
+						result.cwd = data.path;
 					}
 				}
 			} catch (error) {

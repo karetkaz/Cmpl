@@ -58,7 +58,7 @@ symn ccDefInt(ccContext ctx, const char *name, int64_t value) {
 		return NULL;
 	}
 	name = ccUniqueStr(ctx, name, -1, -1);
-	symn result = install(ctx, name, ATTR_stat | KIND_def | CAST_i64, 0, ctx->type_i64, intNode(ctx, value));
+	symn result = install(ctx, name, ATTR_stat | KIND_def, 0, ctx->type_i64, intNode(ctx, value));
 	if (result == NULL) {
 		return NULL;
 	}
@@ -72,7 +72,7 @@ symn ccDefFlt(ccContext ctx, const char *name, double value) {
 		return NULL;
 	}
 	name = ccUniqueStr(ctx, name, -1, -1);
-	symn result = install(ctx, name, ATTR_stat | KIND_def | CAST_f64, 0, ctx->type_f64, fltNode(ctx, value));
+	symn result = install(ctx, name, ATTR_stat | KIND_def, 0, ctx->type_f64, fltNode(ctx, value));
 	if (result == NULL) {
 		return NULL;
 	}
@@ -89,7 +89,7 @@ symn ccDefStr(ccContext ctx, const char *name, const char *value) {
 	if (value != NULL) {
 		value = ccUniqueStr(ctx, value, -1, -1);
 	}
-	symn result = install(ctx, name, ATTR_stat | KIND_def | CAST_arr, 0, ctx->type_str, strNode(ctx, value));
+	symn result = install(ctx, name, ATTR_stat | KIND_def, 0, ctx->type_str, strNode(ctx, value));
 	if (result == NULL) {
 		return NULL;
 	}
@@ -197,7 +197,7 @@ symn newSymn(ccContext ctx, ccKind kind) {
 	result = (symn)rt->_beg;
 	rt->_beg += sizeof(struct symNode);
 	memset(result, 0, sizeof(struct symNode));
-	result->kind = kind;
+	result->kind = symbolKind(kind);
 	result->unit = ctx->unit;
 
 	return result;
@@ -458,6 +458,7 @@ symn install(ccContext ctx, const char *name, ccKind kind, size_t size, symn typ
 		}
 		def->scope = ctx->scope;
 		ctx->scope = def;
+		updateReference(def);
 	}
 	return def;
 }
@@ -529,9 +530,11 @@ symn lookup(ccContext ctx, symn sym, astn ref, astn arguments, ccKind filter, in
 					hasCast += 1;
 				}
 
-				if ((parameter->kind & ARGS_varg) != 0 && argument->kind != PNCT_dot3) {
+				if (isVariadic(parameter) && argument->kind != PNCT_dot3) {
 					dieif(castOf(parameter->type) != CAST_arr, ERR_INTERNAL_ERROR);
 					dieif(parameter->next != NULL, ERR_INTERNAL_ERROR);
+					// collecting the arguments is a cast: an overload without variable arguments has priority
+					hasCast += 1;
 					argument = argument->next;
 					continue;
 				}
@@ -545,9 +548,11 @@ symn lookup(ccContext ctx, symn sym, astn ref, astn arguments, ccKind filter, in
 			}
 			else if (parameter != NULL) {
 				// more parameters than arguments
-				if ((parameter->kind & ARGS_varg) == 0) {
+				if (!isVariadic(parameter)) {
 					continue;
 				}
+				// no variable arguments given: an overload without variable arguments has priority
+				hasCast += 1;
 			}
 			else if (argument != NULL) {
 				// type cast can have one single argument: `int(3.14)`
@@ -565,6 +570,10 @@ symn lookup(ccContext ctx, symn sym, astn ref, astn arguments, ccKind filter, in
 				if (argument->type != ctx->emit_opc) {
 					// but only for types defined by user
 					if (castOf(base) == CAST_val) {
+						continue;
+					}
+					// a constructor accepting the argument (with implicit cast) has priority: `Polynomial(1)`
+					if (best != NULL) {
 						continue;
 					}
 				}

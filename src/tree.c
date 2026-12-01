@@ -324,7 +324,7 @@ static astn dictLookupAst(astn ast) {
 	if (lookup == NULL || lookup->name == NULL || *lookup->name != '.') {
 		return NULL;
 	}
-	if (strcmp(lookup->name, tag_dict_lookup) != 0 && strcmp(lookup->name, tag_dict_lookup_int) != 0) {
+	if (strcmp(lookup->name, tag_dict_lookup) != 0) {
 		return NULL;
 	}
 	// the first argument

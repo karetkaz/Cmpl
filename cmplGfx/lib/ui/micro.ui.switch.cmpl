@@ -52,7 +52,7 @@ struct Switch: Button {
 		if (value >= maxValue) {
 			value = 0;
 		}
-		this.onUpdate(this, value);
+		this.onUpdate(value);
 	}
 
 	void onCreate^(Switch this&, View parent) {
@@ -61,7 +61,7 @@ struct Switch: Button {
 		Switch.onUpdate(this, this.selected);
 		this.resetValue = this.selected;
 		this.selected = Int32.min;
-		this.onUpdate(this, this.resetValue);
+		this.onUpdate(this.resetValue);
 	}
 
 	State onKeyEvent^(Switch this, KeyEvent event!) {
@@ -78,7 +78,7 @@ struct Switch: Button {
 				}
 				return State.pressed;
 			}
-			this.onUpdate(this, this.resetValue);
+			this.onUpdate(this.resetValue);
 			return State.handled;
 		}
 		if (event.key == '+' || event.key == '=') {
@@ -94,7 +94,7 @@ struct Switch: Button {
 				}
 				return State.pressed;
 			}
-			this.onUpdate(this, this.selected + 1);
+			this.onUpdate(this.selected + 1);
 			return State.handled;
 		}
 		if (event.key == '-' || event.key == '_') {
@@ -105,7 +105,7 @@ struct Switch: Button {
 				}
 				return State.pressed;
 			}
-			this.onUpdate(this, this.selected - 1);
+			this.onUpdate(this.selected - 1);
 			return State.handled;
 		}
 		return State.ignored;

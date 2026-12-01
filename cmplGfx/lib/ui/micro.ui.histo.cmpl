@@ -87,7 +87,7 @@ struct Histogram: View {
 		int32 h = rect.height();
 		for (int32 x = x0; x < x1; x += 1) {
 			int32 val = 255 * (h - (y >> 16)) / h;
-			this.onUpdate(&this, x, argb(val, val, val, val));
+			this.onUpdate(x, argb(val, val, val, val));
 			y += dy;
 		}
 		return State.handled;

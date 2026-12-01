@@ -159,7 +159,7 @@ static int isMutableRefToConst(symn variable, astn value) {
 
 /// The way the assignment is done: by value, by reference, object reference, slice or variant.
 static ccKind assignKind(symn variable) {
-	ccKind cast = castOf(variable);
+	ccKind cast = refCast(variable);
 	if (isTypename(variable)) {
 		if (isFixedSizeArray(variable)) {
 			// the elements are copied
@@ -201,6 +201,18 @@ static int isBaseType(symn base, symn type, ccKind varCast) {
 	return 0;
 }
 
+/// The type giving the cast of a type: skip the types declared with the same size as their base type.
+static symn staticBaseType(symn type) {
+	while (type != NULL && isTypename(type) && castOf(type) == CAST_vid) {
+		symn base = type->type;
+		if (base == NULL || base == type || base->size != type->size) {
+			break;
+		}
+		type = base;
+	}
+	return type;
+}
+
 /// Check if the types are the same, without any conversion of the value.
 static int isSameType(symn varType, symn valType) {
 	if (varType == valType) {
@@ -235,6 +247,12 @@ static int isSameElement(ccContext ctx, symn varType, symn valType) {
 			return 0;
 		}
 		if (isDynamicSizeArray(varType) != isDynamicSizeArray(valType)) {
+			return 0;
+		}
+		if (isAssociativeArray(varType) != isAssociativeArray(valType)) {
+			return 0;
+		}
+		if (isAssociativeArray(varType) && !isSameElement(ctx, dictKeyType(varType), dictKeyType(valType))) {
 			return 0;
 		}
 		if (isFixedSizeArray(varType) && varType->size != valType->size) {
@@ -285,6 +303,49 @@ static int isSameElement(ccContext ctx, symn varType, symn valType) {
 
 #define reject(__REASON) do { dbgInfo("%?s:%?u: %T := %T(%t): %s", value->file, value->line, variable, valType, value, __REASON); return CAST_any; } while (0)
 
+ccKind refCast(symn sym) {
+	if (!isTypename(sym)) {
+		// variable, alias: given by the type, fixed size arrays are stored in the variable
+		ccKind cast = CAST_any;
+		symn type = sym->type;
+		if (type == NULL || isFunction(sym)) {
+			// a function is the bytecode itself, not a value
+			cast = CAST_any;
+		}
+		else if (type == sym) {
+			// a namespace is a variable of its own type
+			cast = CAST_val;
+		}
+		else if (isFixedSizeArray(type)) {
+			cast = CAST_val;
+		}
+		else {
+			cast = refCast(type);
+		}
+		if ((sym->kind & ATTR_ref) != 0 && cast != CAST_obj) {
+			// reference: the address of the value
+			return CAST_ptr;
+		}
+		return cast;
+	}
+	ccKind got = castOf(staticBaseType(sym));
+	if (got == CAST_arr && isArrayType(sym)) {
+		symn len = sym->fields;
+		if (len == NULL || isStatic(len)) {
+			// pointer or fixed size array
+			return CAST_ptr;
+		}
+	}
+	if (got == CAST_enm && isEnumType(sym)) {
+		got = refCast(sym->type);
+		if (got == CAST_val) {
+			// values of a record enumeration are references to the elements of the values table
+			return CAST_ptr;
+		}
+	}
+	return got;
+}
+
 ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 	if (variable == NULL || value == NULL || value->type == NULL) {
 		dieif(!variable, ERR_INTERNAL_ERROR);
@@ -315,7 +376,7 @@ ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 			valueRef = linkOf(value, 0);
 			break;
 	}
-	if (valueRef != NULL && isEnumType(valueRef) && isArrayType(varType)) {
+	if (valueRef != NULL && isEnumType(valueRef) && isArrayType(varType) && !isAssociativeArray(varType)) {
 		// an enumeration is an array of its values: `int values[] = Enum;`
 		symn values = enumValues(valueRef);
 		if (values != NULL) {
@@ -338,7 +399,7 @@ ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 	int isSlice = value->kind == OPER_idx && value->op.rhso != NULL && value->op.rhso->kind == PNCT_dot3;
 
 	ccKind how = assignKind(variable);
-	ccKind varCast = castOf(variable);
+	ccKind varCast = refCast(variable);
 
 	//~ mutability: enabled by a flag
 	if (mode & ATTR_mut) {
@@ -396,8 +457,9 @@ ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 		if (isIndirect(variable) || isUnknownSizeArray(varType) || isFunctionRef(ctx, variable) || castOf(varType) == CAST_obj) {
 			return how;
 		}
-		if (isDynamicSizeArray(varType) && isLiteral) {
+		if ((isDynamicSizeArray(varType) || isAssociativeArray(varType)) && isLiteral) {
 			// the length of the slice is known only for constants: `int a[] = null;`
+			// an empty dictionary: `int a[string] = null;`
 			return how;
 		}
 		if (!strict && isTypename(variable) && castOf(varType) == CAST_val) {
@@ -425,7 +487,7 @@ ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 		symn arg1 = variable->params;
 		symn arg2 = valueRef->params;
 		while (arg1 != NULL && arg2 != NULL) {
-			if (isIndirect(arg1) != isIndirect(arg2)) {
+			if (!isIndirect(arg1) != !isIndirect(arg2)) {
 				reject("parameter passed differently: by value or by reference");
 			}
 			if (isOptional(arg1) && !isOptional(arg2)) {
@@ -480,7 +542,7 @@ ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 	}
 
 	//~ dictionaries: the type of the values and keys must match
-	if (isDictType(varType)) {
+	if (isAssociativeArray(varType)) {
 		symn values = dictValueType(varType);
 		symn keys = dictKeyType(varType);
 		if (valueRef != NULL && isEnumType(valueRef)) {
@@ -497,7 +559,7 @@ ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 			}
 			return how;
 		}
-		if (!isDictType(valType)) {
+		if (!isAssociativeArray(valType)) {
 			reject("dictionary expected");	// `int a[string] = 3;`
 		}
 		if (!isSameElement(ctx, values, dictValueType(valType))) {
@@ -508,7 +570,7 @@ ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 		}
 		return how;
 	}
-	if (isDictType(valType) && isDynamicSizeArray(varType) && isSameElement(ctx, varType->type, dictValueType(valType))) {
+	if (isAssociativeArray(valType) && isDynamicSizeArray(varType) && isSameElement(ctx, varType->type, dictValueType(valType))) {
 		// a dictionary is a slice of its values: `int values[] = dictionary;`
 		return how;
 	}
@@ -516,7 +578,7 @@ ccKind canAssign(ccContext ctx, symn variable, astn value, int mode) {
 	//~ arrays: the type of the elements and the length must match
 	if (isArrayType(varType)) {
 		if (!isArrayType(valType) || !isSameElement(ctx, varType->type, valType->type)) {
-			if (!strict && (variable->kind & ARGS_varg) != 0 && varType->type != NULL) {
+			if (!strict && isVariadic(variable) && varType->type != NULL) {
 				// one of the variable arguments: `void print(variant values...)`
 				if (!canAssign(ctx, varType->type, value, mode)) {
 					reject("invalid variable argument");
@@ -632,7 +694,7 @@ astn enumLookupRequired(ccContext ctx, astn ast) {
 					return NULL;
 				}
 				symn lookup = ast->op.lhso->id.link;
-				if (lookup != ctx->libc_enm && lookup != ctx->libc_map && lookup != ctx->libc_map_int) {
+				if (lookup != ctx->libc_map_str && lookup != ctx->libc_map_int) {
 					return NULL;
 				}
 				// the last argument
@@ -711,25 +773,27 @@ static symn typeCheckEnumName(ccContext ctx, symn loc, astn ast, symn enm, int r
 	}
 
 	symn values = enumValues(enm);
-	if (values == NULL || ctx->libc_enm == NULL || !(isDynamicSizeArray(name->type) || isFixedSizeArray(name->type))) {
+	if (values == NULL || enumNames(enm) == NULL || ctx->libc_map_str == NULL || !(isDynamicSizeArray(name->type) || isFixedSizeArray(name->type))) {
 		if (raise) {
 			error(ctx->rt, ast->file, ast->line, ERR_INVALID_TYPE, ast);
 		}
 		return NULL;
 	}
 
-	// runtime name: `(base[*])(.enumLookup(Enum, name, required))[0]`
+	// runtime name: an enumeration is a dictionary of its values, the names are stored after the values:
+	// `(base[*])(.dictLookup(Enum, Enum, name, required))[0]`
+	astn dict = lnkNode(ctx, enm);
 	astn type = lnkNode(ctx, enm);
 	astn required = intNode(ctx, 1);
-	type->type = ctx->type_rec;
+	dict->type = type->type = ctx->type_rec;
 	required->type = ctx->type_bol;
-	astn args = argNode(ctx, argNode(ctx, type, name), required);
-	astn call = opNode(ctx, ctx->type_ptr, OPER_fnc, lnkNode(ctx, ctx->libc_enm), args);
-	type->file = required->file = call->file = ast->file;
-	type->line = required->line = call->line = ast->line;
+	astn args = argNode(ctx, argNode(ctx, argNode(ctx, dict, type), name), required);
+	astn call = opNode(ctx, ctx->type_ptr, OPER_fnc, lnkNode(ctx, ctx->libc_map_str), args);
+	dict->file = type->file = required->file = call->file = ast->file;
+	dict->line = type->line = required->line = call->line = ast->line;
 
 	if (enumSignature(enm) != NULL || isObjectType(values->type->type)) {
-		// the value of a function or object enumeration is the reference itself: `(Enum)(...)`
+		// the value of a function or object enumeration is the reference itself, null if not found: `(Enum)(...)`
 		ast->kind = OPER_fnc;
 		ast->op.lhso = NULL;
 		ast->op.rhso = castTo(ctx, call, enm);
@@ -782,7 +846,7 @@ static symn typeCheckDictKey(ccContext ctx, astn ast, symn dict, int raise) {
 		symn type = key->type;
 		int isChars = isArrayType(type) && type->type == ctx->type_chr;
 		if (isChars && (key->kind == TOKEN_val || isDynamicSizeArray(type) || isFixedSizeArray(type))) {
-			lookup = ctx->libc_map;
+			lookup = ctx->libc_map_str;
 		}
 	}
 	else {
@@ -840,7 +904,7 @@ static symn typeCheckDictKey(ccContext ctx, astn ast, symn dict, int raise) {
 	return valueType;
 }
 
-static symn typeCheckRef(ccContext ctx, symn loc, astn ref, astn args, ccKind filter, int raise) {
+static symn typeCheckRef(ccContext ctx, symn loc, astn ref, astn args, ccKind filter, astn receiver, int raise) {
 	dieif(ctx->rt->vm.nfc, "Compiler state closed");
 	if (ref == NULL || ref->kind != TOKEN_var) {
 		dbgTraceAst(ref);
@@ -878,9 +942,19 @@ static symn typeCheckRef(ccContext ctx, symn loc, astn ref, astn args, ccKind fi
 		}
 	}
 	else {
+		// locals and parameters are visible only inside their function:
+		// nested functions, generators and members of local records do not capture them
+		symn function = ctx->owner;
+		while (function != NULL && !isFunction(function) && !isTypename(function)) {
+			function = function->owner;
+		}
+
 		// first lookup in the current scope
 		loc = ctx->symbolStack[ref->id.hash % lengthOf(ctx->symbolStack)];
 		sym = lookup(ctx, loc, ref, args, 0, 0);
+		if (sym != NULL && isVariable(sym) && !isStatic(sym) && sym->owner != function && sym->owner != NULL && isFunction(sym->owner)) {
+			sym = NULL;
+		}
 
 		// lookup parameters, fields, etc.
 		for (loc = ctx->owner; loc != NULL; loc = loc->owner) {
@@ -888,12 +962,28 @@ static symn typeCheckRef(ccContext ctx, symn loc, astn ref, astn args, ccKind fi
 				// symbol found: scope is higher than this parameter
 				break;
 			}
-			symn field = lookup(ctx, loc->fields, ref, args, 0, 0);
-			if (field == NULL) {
-				// symbol was not found at this location
+			if (isFunction(loc) && loc != function) {
+				// parameters of an enclosing function
 				continue;
 			}
-			sym = field;
+			symn field = lookup(ctx, loc->fields, ref, args, 0, 0);
+			if (field != NULL) {
+				sym = field;
+			}
+		}
+
+		if (receiver != NULL && sym != NULL && isVariable(sym) && !isStatic(sym) && sym->owner != NULL && isTypename(sym->owner)) {
+			// a member of the enclosing record is not an extension method: `view.onCreate(parent)`
+			// it must be looked up in the type of the receiver, as a virtual method
+			sym = NULL;
+		}
+		if (receiver != NULL && sym != NULL && sym->owner != NULL && isTypename(sym->owner) && receiver->type != NULL) {
+			// the implementation of a method of the enclosing record is not an extension method,
+			// if the receiver has the virtual method, it must be dispatched: `layout.onLayout(&rect)`
+			symn method = lookup(ctx, receiver->type->fields, ref, args, KIND_var, 0);
+			if (method != NULL && !isStatic(method)) {
+				sym = NULL;
+			}
 		}
 	}
 
@@ -903,7 +993,10 @@ static symn typeCheckRef(ccContext ctx, symn loc, astn ref, astn args, ccKind fi
 				loc = ctx->symbolStack[ref->id.hash % lengthOf(ctx->symbolStack)];
 			}
 			// lookup again to raise the error
-			lookup(ctx, loc, ref, args, 0, raise);
+			if (lookup(ctx, loc, ref, args, 0, raise) != NULL) {
+				// found, but it is a local of an enclosing function
+				error(ctx->rt, ref->file, ref->line, ERR_UNDEFINED_DECLARATION, ref);
+			}
 		}
 		return NULL;
 	}
@@ -918,12 +1011,11 @@ static symn typeCheckRef(ccContext ctx, symn loc, astn ref, astn args, ccKind fi
 			prm = prm->next;            // skip hidden param: file
 			prm = prm->next;            // skip hidden param: line
 		}
-		astn firstArg = arg;
 		while (arg != NULL && prm != NULL) {
 			// parameter is a value passed by reference: `int a&` / `int a!`
 			int refParam = isIndirect(prm) && !isIndirect(prm->type);
 			// parameter the function may change: `&` is the call site hint for these
-			int mutableRef = isMutable(prm) && (prm->kind & ARGS_varg) == 0
+			int mutableRef = isMutable(prm) && !isVariadic(prm)
 				&& (refParam || isArrayType(prm->type) || isIndirect(prm->type));
 
 			if (arg->kind == OPER_adr) {
@@ -947,7 +1039,7 @@ static symn typeCheckRef(ccContext ctx, symn loc, astn ref, astn args, ccKind fi
 			}
 			else if (mutableRef) {
 				// mutable reference arguments must be given as: `&var` (except the receiver: `var.method()`)
-				if (!(filter == ARGS_this && arg == firstArg)) {
+				if (arg != receiver) {
 					warn(ctx->rt, arg->file, arg->line, WARN_PASS_ARG_BY_REF, arg, sym);
 				}
 				symn ref = linkOf(arg, 1);
@@ -962,14 +1054,14 @@ static symn typeCheckRef(ccContext ctx, symn loc, astn ref, astn args, ccKind fi
 				}
 			}
 
-			if ((prm->kind & ARGS_varg) == ARGS_varg) {
+			if (isVariadic(prm)) {
 				arg = arg->next;
 				continue;
 			}
 			arg = arg->next;
 			prm = prm->next;
 		}
-		if (prm && (prm->kind & ARGS_varg) == ARGS_varg) {
+		if (prm && isVariadic(prm)) {
 			prm = prm->next;
 		}
 		dieif(arg || prm, ERR_INTERNAL_ERROR": %t(%t)[%t => %T]", ref, args, arg, prm);
@@ -1151,7 +1243,7 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 					}
 
 					// 1. search for the matching method: a.add(b)
-					type = typeCheckRef(ctx, loc, ref->op.rhso, args, KIND_var, 0);
+					type = typeCheckRef(ctx, loc, ref->op.rhso, args, KIND_var, NULL, 0);
 					if (type != NULL) {
 						ref->type = type;
 						dbgInfo("exact function: %t", ast);
@@ -1169,7 +1261,7 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 					ref = ref->op.rhso;
 
 					// 2. search for extension method: add(a, b)
-					type = typeCheckRef(ctx, NULL, ref, args, ARGS_this, 0);
+					type = typeCheckRef(ctx, NULL, ref, args, 0, argThis, 0);
 					if (type != NULL) {
 						ast->op.lhso = ref;
 						ast->op.rhso = args;
@@ -1179,7 +1271,7 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 
 					// 3. search for virtual method: a.add(a, b)
 					// 4. search for static method: T.add(a, b)
-					type = typeCheckRef(ctx, loc, ref, args, ARGS_this, raise);
+					type = typeCheckRef(ctx, loc, ref, args, 0, argThis, raise);
 					if (type != NULL) {
 						ast->op.rhso = args;
 						ast->op.lhso->type = type;
@@ -1197,9 +1289,9 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 
 			if (loc != NULL && isTypename(loc)) {
 				// lookup only static members
-				type = typeCheckRef(ctx, loc, ref, args, ATTR_stat, raise);
+				type = typeCheckRef(ctx, loc, ref, args, ATTR_stat, NULL, raise);
 			} else {
-				type = typeCheckRef(ctx, loc, ref, args, 0, raise);
+				type = typeCheckRef(ctx, loc, ref, args, 0, NULL, raise);
 			}
 			if (type == NULL) {
 				dbgTraceAst(ast);
@@ -1222,11 +1314,11 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 				loc = lType;
 			}
 			if (isTypeExpr(ast->op.lhso)) {
-				rType = typeCheckRef(ctx, loc, ast->op.rhso, NULL, ATTR_stat, raise);
+				rType = typeCheckRef(ctx, loc, ast->op.rhso, NULL, ATTR_stat, NULL, raise);
 			} else {
-				rType = typeCheckRef(ctx, loc, ast->op.rhso, NULL, KIND_var, 0);
+				rType = typeCheckRef(ctx, loc, ast->op.rhso, NULL, KIND_var, NULL, 0);
 				if (rType == NULL) {
-					rType = typeCheckRef(ctx, loc, ast->op.rhso, NULL, 0, raise);
+					rType = typeCheckRef(ctx, loc, ast->op.rhso, NULL, 0, NULL, raise);
 				}
 			}
 
@@ -1252,7 +1344,7 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 				return NULL;
 			}
 
-			if (isDictType(lType) && !isTypeExpr(ast->op.lhso)) {
+			if (isAssociativeArray(lType) && !isTypeExpr(ast->op.lhso)) {
 				// value of the dictionary: `dictionary[key]`
 				return typeCheckDictKey(ctx, ast, lType, raise);
 			}
@@ -1330,7 +1422,7 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 
 			tag = tagNode(ctx, token_tbl[ast->kind].op);
 			arg = ast->op.rhso;
-			type = typeCheckRef(ctx, NULL, tag, arg, 0, 0);
+			type = typeCheckRef(ctx, NULL, tag, arg, 0, NULL, 0);
 			if (type != NULL) {
 				ast->kind = OPER_fnc;
 				ast->type = type;
@@ -1379,7 +1471,7 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 
 			tag = tagNode(ctx, token_tbl[ast->kind].op);
 			arg = argNode(ctx, ast->op.lhso, ast->op.rhso);
-			type = typeCheckRef(ctx, NULL, tag, arg, 0, 0);
+			type = typeCheckRef(ctx, NULL, tag, arg, 0, NULL, 0);
 			if (type != NULL) {
 				ast->kind = OPER_fnc;
 				ast->type = type;
@@ -1409,7 +1501,7 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 
 			tag = tagNode(ctx, token_tbl[ast->kind].op);
 			arg = argNode(ctx, ast->op.lhso, ast->op.rhso);
-			type = typeCheckRef(ctx, NULL, tag, arg, 0, 0);
+			type = typeCheckRef(ctx, NULL, tag, arg, 0, NULL, 0);
 			if (type != NULL) {
 				ast->kind = OPER_fnc;
 				ast->type = type;
@@ -1455,7 +1547,7 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 
 			tag = tagNode(ctx, token_tbl[ast->kind].op);
 			arg = argNode(ctx, ast->op.lhso, ast->op.rhso);
-			type = typeCheckRef(ctx, NULL, tag, arg, 0, 0);
+			type = typeCheckRef(ctx, NULL, tag, arg, 0, NULL, 0);
 			if (type != NULL) {
 				ast->kind = OPER_fnc;
 				ast->type = type;
@@ -1531,7 +1623,7 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 
 			tag = tagNode(ctx, token_tbl[ast->kind].op);
 			arg = argNode(ctx, ast->op.lhso, ast->op.rhso);
-			type = typeCheckRef(ctx, NULL, tag, arg, 0, 0);
+			type = typeCheckRef(ctx, NULL, tag, arg, 0, NULL, 0);
 			if (type != NULL) {
 				ast->kind = OPER_fnc;
 				ast->type = type;
@@ -1644,7 +1736,7 @@ symn typeCheck(ccContext ctx, symn loc, astn ast, int raise) {
 
 		// variable
 		case TOKEN_var:
-			type = typeCheckRef(ctx, loc, ast, NULL, 0, raise);
+			type = typeCheckRef(ctx, loc, ast, NULL, 0, NULL, raise);
 			if (type == NULL) {
 				dbgTraceAst(ast);
 				return NULL;

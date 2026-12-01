@@ -9,7 +9,7 @@ struct Closeable: object {
 			// close is disabled, stdout?
 			return;
 		}
-		this.close(this);
+		this.close();
 	}
 }
 
@@ -55,7 +55,7 @@ struct ByteWriter: Closeable {
 	/// Write a single byte to the stream
 	static void write(ByteWriter this, uint8 oneByte) {
 		uint8 bytes![1] = { oneByte };
-		return this.write(this, bytes);
+		return this.write(bytes);
 	}
 
 	/* TODO: uncomment
@@ -69,7 +69,7 @@ struct ByteWriter: Closeable {
 	}
 
 	static void write(ByteWriter this, Writeable value) {
-		return this.write(this, value.write);
+		return this.write(value.write);
 	}// */
 
 	/// Copy all bytes from the reader to the writer
@@ -81,7 +81,7 @@ struct ByteWriter: Closeable {
 			if (read <= 0) {
 				return result;
 			}
-			this.write(this, buffer[...read]);
+			this.write(buffer[...read]);
 			result += read;
 		}
 		return result;
