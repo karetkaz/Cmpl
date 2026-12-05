@@ -1,0 +1,749 @@
+#!/usr/bin/env -S ${CMPL_HOME}/extras/CmplDiffTest.sh -run
+
+// test the Fixed32 point public functions
+struct Test {
+//	static float64 failError = Float64.exp2(-8); // 8 bits of precision required
+	static float64 initErr! = Float64.exp2(-32);
+	static float64 values![] = {
+		+Float64.nan,
+		+Float64.inf,
+//todo	float64(Fixed32.bits(Fixed32.nan - 1)),
+		float64(Fixed32.bits(Fixed32.nan - 1 >> 4)),
+		float64(Fixed32.bits(Fixed32.nan - 1 >> 8)),
+		100,
+		10,
+		Float64.pi,
+		Float64.e,
+		1,
+		float64(Fixed32.bits(Fixed32.one >> 1)),
+		float64(Fixed32.bits(Fixed32.one >> Fixed32.precision / 2)),
+		float64(Fixed32.bits(1)),
+		0,
+		-float64(Fixed32.bits(1)),
+		-float64(Fixed32.bits(Fixed32.one >> Fixed32.precision / 2)),
+		-float64(Fixed32.bits(Fixed32.one >> 1)),
+		-1,
+		-Float64.e,
+		-Float64.pi,
+		-10,
+		-100,
+		-float64(Fixed32.bits(Fixed32.nan - 1 >> 8)),
+		-float64(Fixed32.bits(Fixed32.nan - 1 >> 4)),
+//todo	-float64(Fixed32.bits(Fixed32.nan - 1)),
+		-Float64.inf,
+	};
+
+	int32 steps = Int32.min(1 << 13, Fixed32.one);
+	float64 lo = 0;	// min: from
+	float64 hi = 1;	// max: to
+
+	float64 castErr = initErr;
+	float64 calcErr = initErr;	// x + y, x - y, x * y, x / y
+	float64 roundErr = initErr;	// fract, floor, ceil, round
+
+	float64 log2Err = initErr;	// log2(x)
+	float64 lnErr = initErr;	// ln(x)
+	float64 logErr = initErr;	// log(x, y)
+
+	float64 exp2Err = initErr;	// 2 ** x
+	float64 expErr = initErr;	// e ** x
+	float64 sqrtErr = initErr;	// x ** 0.5
+	float64 powErr = initErr;	// x ** y
+
+	float64 radErr = initErr;
+	float64 degErr = initErr;
+
+	float64 sinErr = initErr;
+	float64 cosErr = initErr;
+	float64 tanErr = initErr;
+
+	float64 asinErr = initErr;
+	float64 acosErr = initErr;
+	float64 atanErr = initErr;
+
+	float64 sinhErr = initErr;
+	float64 coshErr = initErr;
+	float64 tanhErr = initErr;
+
+	float64 asinhErr = initErr;
+	float64 acoshErr = initErr;
+	float64 atanhErr = initErr;
+
+	float64 secErr = initErr;
+	float64 cscErr = initErr;
+	float64 cotErr = initErr;
+
+	float64 asecErr = initErr;
+	float64 acscErr = initErr;
+	float64 cothErr = initErr;
+
+	float64 sechErr = initErr;
+	float64 cschErr = initErr;
+	float64 acotErr = initErr;
+
+	float64 asechErr = initErr;
+	float64 acschErr = initErr;
+	float64 acothErr = initErr;
+
+	static variant normalize(Test test&) {
+		inline log(float64 x) = -Float64.log2(x);
+		static if (struct(test.castErr) != null) { test.castErr = log(test.castErr); }
+		static if (struct(test.calcErr) != null) { test.calcErr = log(test.calcErr); }
+		static if (struct(test.roundErr) != null) { test.roundErr = log(test.roundErr); }
+
+		static if (struct(test.log2Err) != null) { test.log2Err = log(test.log2Err); }
+		static if (struct(test.exp2Err) != null) { test.exp2Err = log(test.exp2Err); }
+		static if (struct(test.expErr) != null) { test.expErr = log(test.expErr); }
+		static if (struct(test.lnErr) != null) { test.lnErr = log(test.lnErr); }
+		static if (struct(test.sqrtErr) != null) { test.sqrtErr = log(test.sqrtErr); }
+		static if (struct(test.logErr) != null) { test.logErr = log(test.logErr); }
+		static if (struct(test.powErr) != null) { test.powErr = log(test.powErr); }
+
+		static if (struct(test.radErr) != null) { test.radErr = log(test.radErr); }
+		static if (struct(test.degErr) != null) { test.degErr = log(test.degErr); }
+
+		static if (struct(test.sinErr) != null) { test.sinErr = log(test.sinErr); }
+		static if (struct(test.cosErr) != null) { test.cosErr = log(test.cosErr); }
+		static if (struct(test.tanErr) != null) { test.tanErr = log(test.tanErr); }
+		static if (struct(test.sinhErr) != null) { test.sinhErr = log(test.sinhErr); }
+		static if (struct(test.coshErr) != null) { test.coshErr = log(test.coshErr); }
+		static if (struct(test.tanhErr) != null) { test.tanhErr = log(test.tanhErr); }
+		static if (struct(test.asinErr) != null) { test.asinErr = log(test.asinErr); }
+		static if (struct(test.acosErr) != null) { test.acosErr = log(test.acosErr); }
+		static if (struct(test.atanErr) != null) { test.atanErr = log(test.atanErr); }
+		static if (struct(test.asinhErr) != null) { test.asinhErr = log(test.asinhErr); }
+		static if (struct(test.acoshErr) != null) { test.acoshErr = log(test.acoshErr); }
+		static if (struct(test.atanhErr) != null) { test.atanhErr = log(test.atanhErr); }
+
+		static if (struct(test.secErr) != null) { test.secErr = log(test.secErr); }
+		static if (struct(test.cscErr) != null) { test.cscErr = log(test.cscErr); }
+		static if (struct(test.cotErr) != null) { test.cotErr = log(test.cotErr); }
+		static if (struct(test.sechErr) != null) { test.sechErr = log(test.sechErr); }
+		static if (struct(test.cschErr) != null) { test.cschErr = log(test.cschErr); }
+		static if (struct(test.cothErr) != null) { test.cothErr = log(test.cothErr); }
+		static if (struct(test.asecErr) != null) { test.asecErr = log(test.asecErr); }
+		static if (struct(test.acscErr) != null) { test.acscErr = log(test.acscErr); }
+		static if (struct(test.acotErr) != null) { test.acotErr = log(test.acotErr); }
+		static if (struct(test.asechErr) != null) { test.asechErr = log(test.asechErr); }
+		static if (struct(test.acschErr) != null) { test.acschErr = log(test.acschErr); }
+		static if (struct(test.acothErr) != null) { test.acothErr = log(test.acothErr); }
+		return test;
+	}
+
+	static void assertEq(float64 expected, Fixed32 retFixed, float64 maxErr&, char func[*], variant details...) {
+		static float64 maxVal = float64(Fixed32.nan - 1) / Fixed32.one;
+
+		if (retFixed.isUndefined()) {
+			// expected is too big to represent or undefined
+			if (Fixed32(expected).isUndefined()) {
+				return;
+			}
+		}
+		if (expected > maxVal && retFixed.bits() == Fixed32.nan - 1) {
+			// abort("value overflow, but saturated", maxVal, expected, retFixed);
+			return;
+		}
+		if (expected < -maxVal && retFixed.bits() == Fixed32.nan + 1) {
+			// abort("value overflow, but saturated", maxVal, expected, retFixed);
+			return;
+		}
+
+		float64 returned = float64(retFixed);
+		float64 diff = Float64.abs(returned - expected);
+		if (pointer(maxErr) != null) {
+			if (Float64.isUndefined(maxErr)) {
+				// error is already undefined
+				return;
+			}
+			if (diff <= maxErr) {
+				// error is in range
+				return;
+			}
+			maxErr = diff;
+		} else {
+			if (diff < 1. / Fixed32.one) {
+				return;
+			}
+		}
+		static if (struct(failError) != null) {
+			struct NotExpectedResult {
+				float64 errorBits = -Float64.log2(diff);
+				float64 returned;
+				float64 expected;
+				variant details[];
+//				Fixed32 retFixed = retFixed;
+//				Fixed32 expFixed = Fixed32(expected);
+//				float64 errorDigits = -Float64.log10(diff);
+//				float64 errorDelta = diff;
+			}
+			if (diff != diff || diff > failError) {
+				NotExpectedResult info = {
+					expected: expected;
+					returned: returned;
+					details: details;
+				};
+				error(func, info);
+			}
+		}
+	}
+}
+Test tests[] = {
+	{lo: 0, hi: 0, steps: 0},
+	{lo: 0, hi: 1},
+	{lo: 7, hi: 10},
+	{lo: 10, hi: 11},
+	{lo: 100, hi: 101},
+	{lo: -1, hi: 1},
+	{lo: -10, hi: 10},
+	{lo: -100, hi: 100},
+	{lo: -1000, hi: 1000},
+	{lo: -10000, hi: 10000},
+//	{lo: -Float64.pi, hi: Float64.pi, steps: 1 << 17},
+};
+for (int n = 0; n < tests.length; n += 1) {
+	Test test& = tests[n];
+	float64 scale = (test.hi - test.lo) / test.steps;
+	float64 translate = test.lo;
+	int32 steps = test.steps;
+
+	if (steps == 0) {
+		for (int i = 0; i < Test.values.length; i += 1) {
+			Fixed32 f = Fixed32(Test.values[i]);
+			float64 x = float64(f);
+			for (int j = 0; j < Test.values.length; j += 1) {
+				Fixed32 g = Fixed32(Test.values[j]);
+				float64 y = float64(g);
+
+				static if (struct(test.calcErr) != null) {
+					Test.assertEq(x + y, Fixed32.add(f, g), &test.calcErr, "add(x, y)", x, y, f, g);
+					Test.assertEq(x - y, Fixed32.sub(f, g), &test.calcErr, "sub(x, y)", x, y, f, g);
+					Test.assertEq(y - x, Fixed32.sub(g, f), &test.calcErr, "sub(y, x)", x, y, f, g);
+					Test.assertEq(x * y, Fixed32.mul(f, g), &test.calcErr, "mul(x, y)", x, y, f, g);
+					Test.assertEq(x / y, Fixed32.div(f, g), &test.calcErr, "div(x, y)", x, y, f, g);
+					Test.assertEq(y / x, Fixed32.div(g, f), &test.calcErr, "div(y, x)", x, y, f, g);
+				}
+				static if (struct(test.logErr) != null) {
+					Test.assertEq(Float64.log(x, y), Fixed32.log(f, g), &test.logErr, "log(x, y)", x, y, f, g);
+					Test.assertEq(Float64.log(y, x), Fixed32.log(g, f), &test.logErr, "log(y, x)", x, y, f, g);
+				}
+				static if (struct(test.powErr) != null) {
+					Test.assertEq(Float64.pow(x, y), Fixed32.pow(f, g), &test.powErr, "pow(x, y)", x, y, f, g);
+					Test.assertEq(Float64.pow(y, x), Fixed32.pow(g, f), &test.powErr, "pow(y, x)", x, y, f, g);
+				}
+			}
+		}
+		continue;
+	}
+	for (int i = 0; i < steps; i += 1) {
+		Fixed32 f = Fixed32(i * scale + translate);
+		float64 x = float64(f);
+
+		for (int j = 0; j < Test.values.length; j += 1) {
+			Fixed32 g = Fixed32(Test.values[j]);
+			float64 y = float64(g);
+
+			static if (struct(test.calcErr) != null) {
+				Test.assertEq(x + y, Fixed32.add(f, g), &test.calcErr, "add(x, y)", x, y, f, g);
+				Test.assertEq(x - y, Fixed32.sub(f, g), &test.calcErr, "sub(x, y)", x, y, f, g);
+				Test.assertEq(y - x, Fixed32.sub(g, f), &test.calcErr, "sub(y, x)", x, y, f, g);
+				Test.assertEq(x * y, Fixed32.mul(f, g), &test.calcErr, "mul(x, y)", x, y, f, g);
+				Test.assertEq(x / y, Fixed32.div(f, g), &test.calcErr, "div(x, y)", x, y, f, g);
+				Test.assertEq(y / x, Fixed32.div(g, f), &test.calcErr, "div(y, x)", x, y, f, g);
+			}
+			static if (struct(test.logErr) != null) {
+				Test.assertEq(Float64.log(x, y), Fixed32.log(f, g), &test.logErr, "log(x, y)", x, y, f, g);
+				Test.assertEq(Float64.log(y, x), Fixed32.log(g, f), &test.logErr, "log(y, x)", x, y, f, g);
+			}
+			static if (struct(test.powErr) != null) {
+				Test.assertEq(Float64.pow(x, y), Fixed32.pow(f, g), &test.powErr, "pow(x, y)", x, y, f, g);
+				Test.assertEq(Float64.pow(y, x), Fixed32.pow(g, f), &test.powErr, "pow(y, x)", x, y, f, g);
+			}
+		}
+
+		static if (struct(test.castErr) != null) {
+			Test.assertEq(i * scale + translate, f, &test.castErr, "cast(x)", x, f);
+		}
+		static if (struct(test.roundErr) != null) {
+			Test.assertEq(x % 1, Fixed32.fract(f), &test.roundErr, "fract(x)", x, f);
+			Test.assertEq(Float64.floor(x), Fixed32.floor(f), &test.roundErr, "floor(x)", x, f);
+			Test.assertEq(Float64.ceil(x), Fixed32.ceil(f), &test.roundErr, "ceil(x)", x, f);
+			Test.assertEq(Float64.round(x), Fixed32.round(f), &test.roundErr, "round(x)", x, f);
+		}
+		static if (struct(test.calcErr) != null) {
+			Test.assertEq(x + x, Fixed32.add(f, f), &test.calcErr, "add(x, x)", x, f);
+			Test.assertEq(x - x, Fixed32.sub(f, f), &test.calcErr, "sub(x, x)", x, f);
+			Test.assertEq(x * x, Fixed32.mul(f, f), &test.calcErr, "mul(x, x)", x, f);
+			Test.assertEq(x / x, Fixed32.div(f, f), &test.calcErr, "div(x, x)", x, f);
+			Test.assertEq(-x, Fixed32.neg(f), &test.calcErr, "neg(x)", x, f);
+			Test.assertEq(1 / x, Fixed32.inv(f), &test.calcErr, "inv(x)", x, f);
+		}
+
+		static if (struct(test.lnErr) != null) {
+			Test.assertEq(Float64.ln(x), Fixed32.ln(f), &test.lnErr, "ln(x)", x, f);
+		}
+		static if (struct(test.expErr) != null) {
+			Test.assertEq(Float64.exp(x), Fixed32.exp(f), &test.expErr, "exp(x)", x, f);
+		}
+		static if (struct(test.log2Err) != null) {
+			Test.assertEq(Float64.log2(x), Fixed32.log2(f), &test.log2Err, "log2(x)", x, f);
+		}
+		static if (struct(test.exp2Err) != null) {
+			Test.assertEq(Float64.exp2(x), Fixed32.exp2(f), &test.exp2Err, "exp2(x)", x, f);
+		}
+		static if (struct(test.sqrtErr) != null) {
+			Test.assertEq(Float64.sqrt(x), Fixed32.sqrt(f), &test.sqrtErr, "sqrt(x)", x, f);
+		}
+
+		static if (struct(test.degErr) != null) {
+			Test.assertEq(Float64.degrees(x), Fixed32.degrees(f), &test.degErr, "degrees(x)", x, f);
+		}
+		static if (struct(test.radErr) != null) {
+			Test.assertEq(Float64.radians(x), Fixed32.radians(f), &test.radErr, "radians(x)", x, f);
+		}
+		static if (struct(test.sinErr) != null) {
+			Test.assertEq(Float64.sin(x), Fixed32.sin(f), &test.sinErr, "sin(x)", x, f);
+		}
+		static if (struct(test.cosErr) != null) {
+			Test.assertEq(Float64.cos(x), Fixed32.cos(f), &test.cosErr, "cos(x)", x, f);
+		}
+		static if (struct(test.tanErr) != null) {
+			Test.assertEq(Float64.tan(x), Fixed32.tan(f), &test.tanErr, "tan(x)", x, f);
+		}
+		static if (struct(test.sinhErr) != null) {
+			Test.assertEq(Float64.sinh(x), Fixed32.sinh(f), &test.sinhErr, "sinh(x)", x, f);
+		}
+		static if (struct(test.coshErr) != null) {
+			Test.assertEq(Float64.cosh(x), Fixed32.cosh(f), &test.coshErr, "cosh(x)", x, f);
+		}
+		static if (struct(test.tanhErr) != null) {
+			Test.assertEq(Float64.tanh(x), Fixed32.tanh(f), &test.tanhErr, "tanh(x)", x, f);
+		}
+		static if (struct(test.asinErr) != null) {
+			Test.assertEq(Float64.asin(x), Fixed32.asin(f), &test.asinErr, "asin(x)", x, f);
+		}
+		static if (struct(test.acosErr) != null) {
+			Test.assertEq(Float64.acos(x), Fixed32.acos(f), &test.acosErr, "acos(x)", x, f);
+		}
+		static if (struct(test.atanErr) != null) {
+			Test.assertEq(Float64.atan(x), Fixed32.atan(f), &test.atanErr, "atan(x)", x, f);
+		}
+		static if (struct(test.asinhErr) != null) {
+			Test.assertEq(Float64.asinh(x), Fixed32.asinh(f), &test.asinhErr, "asinh(x)", x, f);
+		}
+		static if (struct(test.acoshErr) != null) {
+			Test.assertEq(Float64.acosh(x), Fixed32.acosh(f), &test.acoshErr, "acosh(x)", x, f);
+		}
+		static if (struct(test.atanhErr) != null) {
+			Test.assertEq(Float64.atanh(x), Fixed32.atanh(f), &test.atanhErr, "atanh(x)", x, f);
+		}
+		static if (struct(test.secErr) != null) {
+			Test.assertEq(Float64.sec(x), Fixed32.sec(f), &test.secErr, "sec(x)", x, f);
+		}
+		static if (struct(test.cscErr) != null) {
+			Test.assertEq(Float64.csc(x), Fixed32.csc(f), &test.cscErr, "csc(x)", x, f);
+		}
+		static if (struct(test.cotErr) != null) {
+			Test.assertEq(Float64.cot(x), Fixed32.cot(f), &test.cotErr, "cot(x)", x, f);
+		}
+		static if (struct(test.sechErr) != null) {
+			Test.assertEq(Float64.sech(x), Fixed32.sech(f), &test.sechErr, "sech(x)", x, f);
+		}
+		static if (struct(test.cschErr) != null) {
+			Test.assertEq(Float64.csch(x), Fixed32.csch(f), &test.cschErr, "csch(x)", x, f);
+		}
+		static if (struct(test.cothErr) != null) {
+			Test.assertEq(Float64.coth(x), Fixed32.coth(f), &test.cothErr, "coth(x)", x, f);
+		}
+		static if (struct(test.asecErr) != null) {
+			Test.assertEq(Float64.asec(x), Fixed32.asec(f), &test.asecErr, "asec(x)", x, f);
+		}
+		static if (struct(test.acscErr) != null) {
+			Test.assertEq(Float64.acsc(x), Fixed32.acsc(f), &test.acscErr, "acsc(x)", x, f);
+		}
+		static if (struct(test.acotErr) != null) {
+			Test.assertEq(Float64.acot(x), Fixed32.acot(f), &test.acotErr, "acot(x)", x, f);
+		}
+		static if (struct(test.asechErr) != null) {
+			Test.assertEq(Float64.asech(x), Fixed32.asech(f), &test.asechErr, "asech(x)", x, f);
+		}
+		static if (struct(test.acschErr) != null) {
+			Test.assertEq(Float64.acsch(x), Fixed32.acsch(f), &test.acschErr, "acsch(x)", x, f);
+		}
+		static if (struct(test.acothErr) != null) {
+			Test.assertEq(Float64.acoth(x), Fixed32.acoth(f), &test.acothErr, "acoth(x)", x, f);
+		}
+	}
+	debug("test", Test.normalize(&test));
+}
+
+/* - expected output:
+test.ext.Fixed32.cmpl:376: debug: test: Test({
+	steps: int32(8192),
+	lo: float64(0.000000),
+	hi: float64(1.000000),
+	castErr: float64(32.000000),
+	calcErr: float64(20.000199),
+	roundErr: float64(32.000000),
+	log2Err: float64(20.999782),
+	lnErr: float64(20.254280),
+	logErr: float64(0.324762),
+	exp2Err: float64(20.999297),
+	expErr: float64(19.561217),
+	sqrtErr: float64(20.000560),
+	powErr: float64(3.944381),
+	radErr: float64(21.000040),
+	degErr: float64(20.000361),
+	sinErr: float64(20.997657),
+	cosErr: float64(20.997151),
+	tanErr: float64(20.001602),
+	asinErr: float64(18.821642),
+	acosErr: float64(18.625737),
+	atanErr: float64(19.544682),
+	sinhErr: float64(19.438266),
+	coshErr: float64(19.723739),
+	tanhErr: float64(19.216337),
+	asinhErr: float64(19.047880),
+	acoshErr: float64(32.000000),
+	atanhErr: float64(11.093237),
+	secErr: float64(18.675036),
+	cscErr: float64(8.726787),
+	cotErr: float64(7.727043),
+	asecErr: float64(32.000000),
+	acscErr: float64(32.000000),
+	cothErr: float64(-1.358285),
+	sechErr: float64(19.507153),
+	cschErr: float64(nan),
+	acotErr: float64(nan),
+	asechErr: float64(nan),
+	acschErr: float64(nan),
+	acothErr: float64(32.000000)
+})
+test.ext.Fixed32.cmpl:376: debug: test: Test({
+	steps: int32(8192),
+	lo: float64(7.000000),
+	hi: float64(10.000000),
+	castErr: float64(32.000000),
+	calcErr: float64(20.000021),
+	roundErr: float64(32.000000),
+	log2Err: float64(20.998983),
+	lnErr: float64(20.249002),
+	logErr: float64(18.898051),
+	exp2Err: float64(20.365005),
+	expErr: float64(10.581402),
+	sqrtErr: float64(20.000095),
+	powErr: float64(7.919356),
+	radErr: float64(21.000119),
+	degErr: float64(20.023864),
+	sinErr: float64(20.731832),
+	cosErr: float64(20.885332),
+	tanErr: float64(4.853757),
+	asinErr: float64(32.000000),
+	acosErr: float64(32.000000),
+	atanErr: float64(19.459119),
+	sinhErr: float64(nan),
+	coshErr: float64(nan),
+	tanhErr: float64(19.197732),
+	asinhErr: float64(20.176865),
+	acoshErr: float64(20.188691),
+	atanhErr: float64(32.000000),
+	secErr: float64(0.578722),
+	cscErr: float64(4.091538),
+	cotErr: float64(-0.442357),
+	asecErr: float64(18.668034),
+	acscErr: float64(18.870196),
+	cothErr: float64(19.197729),
+	sechErr: float64(nan),
+	cschErr: float64(nan),
+	acotErr: float64(19.092377),
+	asechErr: float64(32.000000),
+	acschErr: float64(19.179793),
+	acothErr: float64(19.657481)
+})
+test.ext.Fixed32.cmpl:376: debug: test: Test({
+	steps: int32(8192),
+	lo: float64(10.000000),
+	hi: float64(11.000000),
+	castErr: float64(32.000000),
+	calcErr: float64(20.000032),
+	roundErr: float64(32.000000),
+	log2Err: float64(20.999004),
+	lnErr: float64(20.245880),
+	logErr: float64(19.087526),
+	exp2Err: float64(19.888642),
+	expErr: float64(32.000000),
+	sqrtErr: float64(20.000343),
+	powErr: float64(8.679825),
+	radErr: float64(21.000200),
+	degErr: float64(20.035074),
+	sinErr: float64(20.745902),
+	cosErr: float64(20.873286),
+	tanErr: float64(3.655912),
+	asinErr: float64(32.000000),
+	acosErr: float64(32.000000),
+	atanErr: float64(19.533822),
+	sinhErr: float64(32.000000),
+	coshErr: float64(32.000000),
+	tanhErr: float64(27.853901),
+	asinhErr: float64(20.216627),
+	acoshErr: float64(20.181517),
+	atanhErr: float64(32.000000),
+	secErr: float64(-0.103585),
+	cscErr: float64(18.740009),
+	cotErr: float64(10.046816),
+	asecErr: float64(18.718160),
+	acscErr: float64(18.928016),
+	cothErr: float64(27.853901),
+	sechErr: float64(nan),
+	cschErr: float64(nan),
+	acotErr: float64(19.064130),
+	asechErr: float64(32.000000),
+	acschErr: float64(19.194975),
+	acothErr: float64(19.602009)
+})
+test.ext.Fixed32.cmpl:376: debug: test: Test({
+	steps: int32(8192),
+	lo: float64(100.000000),
+	hi: float64(101.000000),
+	castErr: float64(32.000000),
+	calcErr: float64(20.000003),
+	roundErr: float64(32.000000),
+	log2Err: float64(20.998907),
+	lnErr: float64(20.238886),
+	logErr: float64(19.458049),
+	exp2Err: float64(32.000000),
+	expErr: float64(32.000000),
+	sqrtErr: float64(20.000070),
+	powErr: float64(20.000070),
+	radErr: float64(21.000110),
+	degErr: float64(32.000000),
+	sinErr: float64(20.978306),
+	cosErr: float64(20.994143),
+	tanErr: float64(19.987890),
+	asinErr: float64(32.000000),
+	acosErr: float64(32.000000),
+	atanErr: float64(20.561425),
+	sinhErr: float64(32.000000),
+	coshErr: float64(32.000000),
+	tanhErr: float64(32.000000),
+	asinhErr: float64(1.630656),
+	acoshErr: float64(1.630875),
+	atanhErr: float64(32.000000),
+	secErr: float64(19.308478),
+	cscErr: float64(2.140758),
+	cotErr: float64(-1.670768),
+	asecErr: float64(18.891366),
+	acscErr: float64(19.130327),
+	cothErr: float64(32.000000),
+	sechErr: float64(nan),
+	cschErr: float64(nan),
+	acotErr: float64(19.268734),
+	asechErr: float64(32.000000),
+	acschErr: float64(0.338515),
+	acothErr: float64(19.549045)
+})
+test.ext.Fixed32.cmpl:376: debug: test: Test({
+	steps: int32(8192),
+	lo: float64(-1.000000),
+	hi: float64(1.000000),
+	castErr: float64(32.000000),
+	calcErr: float64(20.000296),
+	roundErr: float64(32.000000),
+	log2Err: float64(20.999894),
+	lnErr: float64(20.254280),
+	logErr: float64(0.842421),
+	exp2Err: float64(20.999297),
+	expErr: float64(19.561217),
+	sqrtErr: float64(20.000860),
+	powErr: float64(2.681931),
+	radErr: float64(21.000517),
+	degErr: float64(20.000722),
+	sinErr: float64(20.989050),
+	cosErr: float64(20.998467),
+	tanErr: float64(19.994661),
+	asinErr: float64(18.821642),
+	acosErr: float64(18.625737),
+	atanErr: float64(19.541413),
+	sinhErr: float64(19.438266),
+	coshErr: float64(19.738017),
+	tanhErr: float64(19.216337),
+	asinhErr: float64(18.443702),
+	acoshErr: float64(32.000000),
+	atanhErr: float64(11.193306),
+	secErr: float64(18.675036),
+	cscErr: float64(8.705379),
+	cotErr: float64(-0.832152),
+	asecErr: float64(20.603116),
+	acscErr: float64(21.603116),
+	cothErr: float64(-0.000940),
+	sechErr: float64(19.507153),
+	cschErr: float64(nan),
+	acotErr: float64(nan),
+	asechErr: float64(nan),
+	acschErr: float64(nan),
+	acothErr: float64(32.000000)
+})
+test.ext.Fixed32.cmpl:376: debug: test: Test({
+	steps: int32(8192),
+	lo: float64(-10.000000),
+	hi: float64(10.000000),
+	castErr: float64(32.000000),
+	calcErr: float64(20.000018),
+	roundErr: float64(32.000000),
+	log2Err: float64(20.999894),
+	lnErr: float64(20.267412),
+	logErr: float64(1.649395),
+	exp2Err: float64(20.398641),
+	expErr: float64(10.634372),
+	sqrtErr: float64(20.000453),
+	powErr: float64(3.356466),
+	radErr: float64(21.000120),
+	degErr: float64(20.006564),
+	sinErr: float64(20.747134),
+	cosErr: float64(20.916169),
+	tanErr: float64(6.107017),
+	asinErr: float64(18.884716),
+	acosErr: float64(18.680647),
+	atanErr: float64(19.123836),
+	sinhErr: float64(nan),
+	coshErr: float64(nan),
+	tanhErr: float64(19.006124),
+	asinhErr: float64(15.685598),
+	acoshErr: float64(19.191781),
+	atanhErr: float64(11.417323),
+	secErr: float64(1.590165),
+	cscErr: float64(-0.399357),
+	cotErr: float64(-0.399629),
+	asecErr: float64(15.504776),
+	acscErr: float64(15.525988),
+	cothErr: float64(4.703495),
+	sechErr: float64(nan),
+	cschErr: float64(nan),
+	acotErr: float64(18.885863),
+	asechErr: float64(19.344248),
+	acschErr: float64(19.294601),
+	acothErr: float64(10.413491)
+})
+test.ext.Fixed32.cmpl:376: debug: test: Test({
+	steps: int32(8192),
+	lo: float64(-100.000000),
+	hi: float64(100.000000),
+	castErr: float64(32.000000),
+	calcErr: float64(20.000023),
+	roundErr: float64(32.000000),
+	log2Err: float64(20.999894),
+	lnErr: float64(20.247198),
+	logErr: float64(1.649395),
+	exp2Err: float64(20.016501),
+	expErr: float64(12.098503),
+	sqrtErr: float64(20.001133),
+	powErr: float64(3.356466),
+	radErr: float64(21.000428),
+	degErr: float64(20.033122),
+	sinErr: float64(20.694076),
+	cosErr: float64(20.853102),
+	tanErr: float64(4.850032),
+	asinErr: float64(19.097451),
+	acosErr: float64(18.863460),
+	atanErr: float64(19.298255),
+	sinhErr: float64(nan),
+	coshErr: float64(nan),
+	tanhErr: float64(19.006124),
+	asinhErr: float64(nan),
+	acoshErr: float64(1.645087),
+	atanhErr: float64(15.115825),
+	secErr: float64(0.117200),
+	cscErr: float64(0.355047),
+	cotErr: float64(-0.045385),
+	asecErr: float64(15.504776),
+	acscErr: float64(15.525988),
+	cothErr: float64(9.415934),
+	sechErr: float64(nan),
+	cschErr: float64(nan),
+	acotErr: float64(19.032362),
+	asechErr: float64(19.645004),
+	acschErr: float64(0.356599),
+	acothErr: float64(10.413491)
+})
+test.ext.Fixed32.cmpl:376: debug: test: Test({
+	steps: int32(8192),
+	lo: float64(-1000.000000),
+	hi: float64(1000.000000),
+	castErr: float64(32.000000),
+	calcErr: float64(20.000023),
+	roundErr: float64(32.000000),
+	log2Err: float64(20.999894),
+	lnErr: float64(20.285328),
+	logErr: float64(8.110392),
+	exp2Err: float64(20.016501),
+	expErr: float64(12.293231),
+	sqrtErr: float64(20.000309),
+	powErr: float64(8.075305),
+	radErr: float64(21.001460),
+	degErr: float64(20.172273),
+	sinErr: float64(20.730760),
+	cosErr: float64(20.844825),
+	tanErr: float64(6.090203),
+	asinErr: float64(19.490246),
+	acosErr: float64(19.190197),
+	atanErr: float64(19.260748),
+	sinhErr: float64(nan),
+	coshErr: float64(nan),
+	tanhErr: float64(19.428788),
+	asinhErr: float64(nan),
+	acoshErr: float64(0.623986),
+	atanhErr: float64(15.115825),
+	secErr: float64(0.831273),
+	cscErr: float64(1.298156),
+	cotErr: float64(-1.743189),
+	asecErr: float64(18.785545),
+	acscErr: float64(19.006242),
+	cothErr: float64(18.654367),
+	sechErr: float64(nan),
+	cschErr: float64(nan),
+	acotErr: float64(19.001100),
+	asechErr: float64(20.338016),
+	acschErr: float64(-1.620400),
+	acothErr: float64(19.561459)
+})
+test.ext.Fixed32.cmpl:376: debug: test: Test({
+	steps: int32(8192),
+	lo: float64(-10000.000000),
+	hi: float64(10000.000000),
+	castErr: float64(32.000000),
+	calcErr: float64(20.000073),
+	roundErr: float64(32.000000),
+	log2Err: float64(21.001803),
+	lnErr: float64(20.319421),
+	logErr: float64(18.316223),
+	exp2Err: float64(21.049893),
+	expErr: float64(13.488224),
+	sqrtErr: float64(20.007820),
+	powErr: float64(8.596433),
+	radErr: float64(21.000265),
+	degErr: float64(20.193577),
+	sinErr: float64(20.787195),
+	cosErr: float64(20.770428),
+	tanErr: float64(3.938564),
+	asinErr: float64(32.000000),
+	acosErr: float64(21.603116),
+	atanErr: float64(19.261141),
+	sinhErr: float64(14.497672),
+	coshErr: float64(14.510600),
+	tanhErr: float64(nan),
+	asinhErr: float64(nan),
+	acoshErr: float64(nan),
+	atanhErr: float64(32.000000),
+	secErr: float64(1.618449),
+	cscErr: float64(3.873963),
+	cotErr: float64(nan),
+	asecErr: float64(18.785545),
+	acscErr: float64(19.006242),
+	cothErr: float64(nan),
+	sechErr: float64(nan),
+	cschErr: float64(nan),
+	acotErr: float64(19.001428),
+	asechErr: float64(32.000000),
+	acschErr: float64(-1.922178),
+	acothErr: float64(19.644880)
+})
+*/
