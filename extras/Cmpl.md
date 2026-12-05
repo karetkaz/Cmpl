@@ -2937,6 +2937,7 @@ Record used for debugging purposes, containing expected, returned and an array o
 - `clamp(value: Uint64, lo: Uint64, hi: Uint64): Uint64`: Returns the `value` clamped between the provided `lo` and `hi`
 - `compare(x: Uint64, y: Uint64): int32`: Compare: returns 0 if equal, positive if x > y, negative if x < y
 - `reverseBytes(x: uint64): uint64`: todo: deprecated method, use the called one
+- `scanReverse(x: uint64): int32`: todo: deprecated method, use the called one
 - `zeroExtend(value: uint64, offs: int32, size: int32): uint64`: Extracts and zero-extends a bit field from a value
 
 ## Int64
@@ -3075,6 +3076,11 @@ A 32 bit fixed-point type, with `precision` bits used for fractional part, the r
 - `bits(bits: int32): Fixed32`: return the fixed point value of the given raw bits
 - `bits(value: Fixed32): int32`: return the internal raw value of the fixed point value
 - `isUndefined(x: Fixed32): bool`: Determines whether the given fixed point value is undefined
+- `isInfinity(x: Fixed32): bool`: Determines whether the given fixed point value is positive or negative infinity
+- `isPosInf(x: Fixed32): bool`: Determines whether the given fixed point value is positive infinity
+- `isNegInf(x: Fixed32): bool`: Determines whether the given fixed point value is negative infinity
+- `isFinite(x: Fixed32): bool`: Determines whether the given fixed point value is a finite value
+- `compare(x: Fixed32, y: Fixed32): int32`: Compares two fixed point numbers: returns `-1` if `x` is less than `y`, `1` if greater, `0` if equal
 - `neg(x: Fixed32): Fixed32`: Computes the negated value of the given number
 - `add(x: Fixed32, y: Fixed32): Fixed32`: Adds the two fixed point numbers
 - `sub(x: Fixed32, y: Fixed32): Fixed32`: Subtract one from another fixed point number
@@ -3082,32 +3088,32 @@ A 32 bit fixed-point type, with `precision` bits used for fractional part, the r
 - `div(x: Fixed32, y: Fixed32): Fixed32`: Divide one fixed-point number with another one
 - `rem(x: Fixed32, y: Fixed32): Fixed32`: Returns the remainder of the division of `x` by `y`
 - `inv(x: Fixed32): Fixed32`: Compute the reciprocal of x: (1 / x)
-- `cmp(x: Fixed32, y: Fixed32): int32`: Compares two fixed point numbers: returns `-1` if `x` is less than `y`, `1` if greater, `0` if equal
 - `fract(x: Fixed32): Fixed32`: Returns the fractional part of the fixed point number
 - `floor(x: Fixed32): Fixed32`: Computes the largest integer that is less than or equal to `x`
 - `ceil(x: Fixed32): Fixed32`: Computes the smallest integer that is greater than or equal to `x`
 - `round(x: Fixed32): Fixed32`: Computes the nearest integer to `x`
 - `log2(x: Fixed32): Fixed32`: Returns the binary logarithm of the argument `x`
-- `exp2(x: Fixed32): Fixed32`: Returns the base-2 exponential of the argument `x`
 - `ln(x: Fixed32): Fixed32`: Returns the natural logarithm of the argument `x`
-- `log(x: Fixed32, y: Fixed32): Fixed32`: Returns the logarithm of the argument `x` to the base `y`
+- `log(b: Fixed32, a: Fixed32): Fixed32`: Returns the logarithm of the argument `b` to the base `a`
+- `exp2(x: Fixed32): Fixed32`: Returns the base-2 exponential of the argument `x`
 - `exp(x: Fixed32): Fixed32`: Returns the base-e exponential: $ e^x $
 - `sqrt(x: Fixed32): Fixed32`: Returns the square root of the parameter `x`: $\sqrt{x}$
 - `pow(x: Fixed32, y: Fixed32): Fixed32`: Returns `x` raised to the power of `y`: $ x^y $
 - `degrees(radians: Fixed32): Fixed32`: Converts the input to degrees from radians: $radians * 180 / pi$
 - `radians(degrees: Fixed32): Fixed32`: Converts the input to radians from degrees: $degrees * pi / 180$
 - `sin(x: Fixed32): Fixed32`: Returns the sine of the radian argument `x`
-- `asin(x: Fixed32): Fixed32`: Returns the inverse sine of the radian argument `x`
-- `sinh(x: Fixed32): Fixed32`: Returns the hyperbolic sine of the radian argument `x`
-- `asinh(x: Fixed32): Fixed32`: Returns the inverse hyperbolic sine of the radian argument `x`
 - `cos(x: Fixed32): Fixed32`: Returns the cosine of the radian argument `x`
-- `acos(x: Fixed32): Fixed32`: Returns the inverse cosine of the radian argument `x`
-- `cosh(x: Fixed32): Fixed32`: Returns the hyperbolic cosine of the radian argument `x`
-- `acosh(x: Fixed32): Fixed32`: Returns the inverse hyperbolic cosine of the radian argument `x`
 - `tan(x: Fixed32): Fixed32`: Returns the tangent of the radian argument `x`
+- `asin(x: Fixed32): Fixed32`: Returns the inverse sine of the radian argument `x`
+- `acos(x: Fixed32): Fixed32`: Returns the inverse cosine of the radian argument `x`
 - `atan(x: Fixed32): Fixed32`: Returns the inverse tangent of the radian argument `x`
+- `sinh(x: Fixed32): Fixed32`: Returns the hyperbolic sine of the radian argument `x`
+- `cosh(x: Fixed32): Fixed32`: Returns the hyperbolic cosine of the radian argument `x`
 - `tanh(x: Fixed32): Fixed32`: Returns the hyperbolic tangent of the radian argument `x`
+- `asinh(x: Fixed32): Fixed32`: Returns the inverse hyperbolic sine of the radian argument `x`
+- `acosh(x: Fixed32): Fixed32`: Returns the inverse hyperbolic cosine of the radian argument `x`
 - `atanh(x: Fixed32): Fixed32`: Returns the inverse hyperbolic tangent of the radian argument `x`
+- `atan2(y: Fixed32, x: Fixed32): Fixed32`: Returns the inverse tangent of `y / x`, using the signs of the arguments to determine the quadrant of the result
 - `sec(x: Fixed32): Fixed32`: Returns the secant of the radian argument `x`
 - `asec(x: Fixed32): Fixed32`: Returns the inverse secant of the radian argument `x`
 - `sech(x: Fixed32): Fixed32`: Returns the hyperbolic secant of the radian argument `x`

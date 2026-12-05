@@ -4,34 +4,106 @@ struct Fixed32: 4 { // todo: packing should be automatically set to 4
 
 	enum: int32 {
 		precision: 20, // todo: precision should be type parameter
+		useRounding: 1, // use rounding after multiplications / division
 
 		one: 1 << precision,
 		half: one / 2,
 		mask: one - 1,
 		nan: 0x80000000,
+		inf: ~nan, // use `~nan` or `nan`, to enable / disable infinity
 	}
 
-	static assert(precision >= 0 && precision <= 30, "precision must be between 1 and 30");
+	static assert(precision >= 0 && precision <= 30, "precision must be between 0 and 30");
 
 	/// return the fixed point value of the given raw bits
 	static Fixed32 bits(int32 bits) { return { bits: bits }; }
 	/// return the internal raw value of the fixed point value
 	static int32 bits(Fixed32 value) { return value.bits; }
 
+	// this method existence enables special case handling, overflow detection with saturation to infinity
 	static Fixed32 overflow(int64 result, char message[*], variant args...) {
 		// raise(raise.error, raise.defTrace, message, ...args);
-		// static if (inf != nan) { return { bits: nan - Int64.sign(result) }; }
+		static if (inf != nan) { return { bits: nan - Int64.sign(result) }; }
 		return { bits: nan };
 	}
 
+	// Divides `n` by `d`, rounding the result to the nearest integer, half away from zero
+	static int64 divRound(int64 n, int64 d) {
+		int64 q = n / d;
+		static if (useRounding) {
+			// the remainder has the sign of `n`, and it is smaller than `d` in magnitude
+			int64 r = n - q * d;
+			if (r < 0) {
+				r = -r;
+			}
+			if (r * 2 >= (d < 0 ? -d : d)) {
+				q += (n < 0) != (d < 0) ? -1 : 1;
+			}
+		}
+		return q;
+	}
+
 	/// Determines whether the given fixed point value is undefined
+	// Special cases:
+	//  * isUndefined(NaN) = true
+	//  - isUndefined(±Inf) = false
+	//  - isUndefined(finite) = false
 	static bool isUndefined(Fixed32 x) { return x.bits == nan; }
 
+	/// Determines whether the given fixed point value is positive or negative infinity
+	// Special cases:
+	//  * isInfinity(±Inf) = true
+	//  - isInfinity(NaN) = false
+	//  - isInfinity(finite) = false
+	static bool isInfinity(Fixed32 x) {
+		static if (inf != nan) { return x.bits == inf || x.bits == -inf; }
+		return false;
+	}
+
+	/// Determines whether the given fixed point value is positive infinity
+	static bool isPosInf(Fixed32 x) {
+		static if (inf != nan) { return x.bits == inf; }
+		return false;
+	}
+
+	/// Determines whether the given fixed point value is negative infinity
+	static bool isNegInf(Fixed32 x) {
+		static if (inf != nan) { return x.bits == -inf; }
+		return false;
+	}
+
+	/// Determines whether the given fixed point value is a finite value
+	// Special cases:
+	//  * isFinite(NaN) = false
+	//  * isFinite(±Inf) = false
+	//  - isFinite(finite) = true
+	static bool isFinite(Fixed32 x) {
+		static if (inf != nan) { return x.bits < inf && x.bits > -inf; }
+		return x.bits != nan;
+	}
+
+	/// Compares two fixed point numbers: returns `-1` if `x` is less than `y`, `1` if greater, `0` if equal
+	// Special cases:
+	//  * compare(NaN, y) = NaN
+	//  * compare(x, NaN) = NaN
+	//  - compare(±Inf, finite) = ordered
+	//  - compare(max, max) = 0
+	static int32 compare(Fixed32 x, Fixed32 y) {
+		if (x.isUndefined() || y.isUndefined()) {
+			return nan;
+		}
+		return Int32.compare(x.bits, y.bits);
+	}
 
 	/// Computes the negated value of the given number
+	// Special cases:
+	//  * neg(NaN) = NaN
+	//  - neg(+Inf) = -Inf
+	//  - neg(-Inf) = +Inf
+	//  - neg(0) = 0
 	static Fixed32 neg(Fixed32 x) {
 		static if (struct(Fixed32.overflow) == function) {
-			if (x.bits == nan) {
+			if (x.isUndefined()) {
 				return Fixed32.overflow(0, "neg.args", x);
 			}
 		}
@@ -39,14 +111,28 @@ struct Fixed32: 4 { // todo: packing should be automatically set to 4
 	}
 
 	/// Adds the two fixed point numbers
+	// Special cases:
+	//  * add(NaN, y) = NaN
+	//  * add(x, NaN) = NaN
+	//  * add(+Inf, -Inf) = add(-Inf, +Inf) = NaN
+	//  * add(+Inf, +Inf) = +Inf
+	//  * add(-Inf, -Inf) = -Inf
+	//  - add(±Inf, finite) = ±Inf
+	//  * add(max, max) = ±Inf if it overflows
 	static Fixed32 add(Fixed32 x, Fixed32 y) {
 		static if (struct(Fixed32.overflow) == function) {
-			if (x.bits == nan || y.bits == nan) {
-				return Fixed32.overflow(0, "add.args", x, y);
+			if (!x.isFinite() || !y.isFinite()) {
+				if (x.bits == -y.bits || x.isUndefined() || y.isUndefined()) {
+					return Fixed32.overflow(0, "add.args", x, y);
+				}
+				if (!y.isFinite()) {
+					return y;
+				}
+				return x;
 			}
 
 			int64 result = int64(x.bits) + y.bits;
-			if ((result >> 63) != (result >> 31)) {
+			if ((result >> 63) != (result >> 31) || result == int64(nan)) {
 				return Fixed32.overflow(result, "add.result", x, y);
 			}
 			return { bits: result };
@@ -55,14 +141,27 @@ struct Fixed32: 4 { // todo: packing should be automatically set to 4
 	}
 
 	/// Subtract one from another fixed point number
+	// Special cases:
+	//  * sub(NaN, y) = NaN
+	//  * sub(x, NaN) = NaN
+	//  * sub(+Inf, +Inf) = NaN
+	//  * sub(-Inf, -Inf) = NaN
+	//  - sub(+Inf, finite) = +Inf
+	//  - sub(finite, -Inf) = +Inf
 	static Fixed32 sub(Fixed32 x, Fixed32 y) {
 		static if (struct(Fixed32.overflow) == function) {
-			if (x.bits == nan || y.bits == nan) {
-				return Fixed32.overflow(0, "sub.args", x, y);
+			if (!x.isFinite() || !y.isFinite()) {
+				if (x.bits == y.bits || x.isUndefined() || y.isUndefined()) {
+					return Fixed32.overflow(0, "sub.args", x, y);
+				}
+				if (!y.isFinite()) {
+					return { bits: -y.bits };
+				}
+				return x;
 			}
 
 			int64 result = int64(x.bits) - y.bits;
-			if ((result >> 63) != (result >> 31)) {
+			if ((result >> 63) != (result >> 31) || result == int64(nan)) {
 				return Fixed32.overflow(result, "sub.result", x, y);
 			}
 			return { bits: result };
@@ -71,17 +170,29 @@ struct Fixed32: 4 { // todo: packing should be automatically set to 4
 	}
 
 	/// Multiply two fixed-point numbers
+	// Special cases:
+	//  * mul(NaN, y) = NaN
+	//  * mul(x, NaN) = NaN
+	//  * mul(±Inf, 0) = NaN
+	//  - mul(+Inf, finite > 0) = +Inf
+	//  - mul(-Inf, finite > 0) = -Inf
+	//  * mul(max, max) = ±Inf if it overflows
 	static Fixed32 mul(Fixed32 x, Fixed32 y) {
 		static if (struct(Fixed32.overflow) == function) {
-			if (x.bits == nan || y.bits == nan) {
-				return Fixed32.overflow(0, "mul.args", x, y);
+			if (!x.isFinite() || !y.isFinite()) {
+				if (x.bits == -x.bits || y.bits == -y.bits) {
+					return Fixed32.overflow(0, "mul.args", x, y);
+				}
+				return Fixed32.overflow(x.bits ^ y.bits | 1, "mul.args", x, y);
 			}
 		}
 
 		int64 result = int64(x.bits) * y.bits;
-		result += result & half;
+		static if (useRounding) {
+			result += result & half;
+		}
 		static if (struct(Fixed32.overflow) == function) {
-			if ((result >> 63) != (result >> 31 + precision)) {
+			if ((result >> 63) != (result >> 31 + precision) || result >> precision == int64(nan)) {
 				return Fixed32.overflow(result, "mul.result", x, y);
 			}
 		}
@@ -89,13 +200,26 @@ struct Fixed32: 4 { // todo: packing should be automatically set to 4
 	}
 
 	/// Divide one fixed-point number with another one
+	// Special cases:
+	//  * div(NaN, y) = NaN
+	//  * div(x, NaN) = NaN
+	//  * div(±0, ±0) = NaN
+	//  * div(+Inf, ±Inf) = NaN
+	//  - div(finite, ±Inf) = 0
+	//  * div(±Inf, finite) = ±Inf, with the sign determined by both operands
 	static Fixed32 div(Fixed32 x, Fixed32 y) {
 		static if (struct(Fixed32.overflow) == function) {
-			if (x.bits == nan || y.bits == -y.bits) {
-				if (y.bits == 0 && x.bits != -x.bits) {
-					return Fixed32.overflow(x.bits, "div.zero", x, y);
+			if (!x.isFinite() || !y.isFinite()) {
+				if (x.isFinite() && !y.isUndefined()) {
+					return bits(0);
+				}
+				if (y.isFinite() && !x.isUndefined()) {
+					return Fixed32.overflow(x.bits ^ y.bits, "div.args", x, y);
 				}
 				return Fixed32.overflow(0, "div.args", x, y);
+			}
+			if (y.bits == 0) {
+				return Fixed32.overflow(x.bits, "div.zero", x, y);
 			}
 		} else {
 			if (y.bits == 0) {
@@ -103,9 +227,9 @@ struct Fixed32: 4 { // todo: packing should be automatically set to 4
 			}
 		}
 
-		int64 result = (int64(x.bits) << precision) / y.bits;
+		int64 result = divRound(int64(x.bits) << precision, y.bits);
 		static if (struct(Fixed32.overflow) == function) {
-			if ((result >> 63) != (result >> 31)) {
+			if ((result >> 63) != (result >> 31) || result == int64(nan)) {
 				return Fixed32.overflow(result, "div.result", x, y);
 			}
 		}
@@ -113,10 +237,19 @@ struct Fixed32: 4 { // todo: packing should be automatically set to 4
 	}
 
 	/// Returns the remainder of the division of `x` by `y`
+	// Special cases:
+	//  * rem(NaN, y) = NaN
+	//  * rem(x, NaN) = NaN
+	//  * rem(x, ±0) = NaN
+	//  * rem(±Inf, y) = NaN
+	//  - rem(finite, ±Inf) = finite
 	static Fixed32 rem(Fixed32 x, Fixed32 y) {
 		static if (struct(Fixed32.overflow) == function) {
-			if (x.bits == nan || y.bits == -y.bits) {
+			if (!x.isFinite() || y.isUndefined()) {
 				return Fixed32.overflow(0, "rem.args", x, y);
+			}
+			if (y.bits == 0) {
+				return Fixed32.overflow(0, "rem.zero", x, y);
 			}
 		} else {
 			if (y.bits == 0) {
@@ -127,42 +260,49 @@ struct Fixed32: 4 { // todo: packing should be automatically set to 4
 	}
 
 	/// Compute the reciprocal of x: (1 / x)
+	// Special cases:
+	//  * inv(NaN) = NaN
+	//  - inv(0) = +Inf
+	//  - inv(±Inf) = 0
+	//  * inv(ulp) = Inf if it overflows
 	static Fixed32 inv(Fixed32 x) {
 		static if (struct(Fixed32.overflow) == function) {
-			if (x.bits == -x.bits) {
-				// x.bits == 0 || x.bits == nan
-				return Fixed32.overflow(0, "inv.args", x);
+			if (!x.isFinite()) {
+				if (x.isUndefined()) {
+					return Fixed32.overflow(0, "inv.args", x);
+				}
+				return { bits: 0 };
+			}
+			if (x.bits == 0) {
+				return Fixed32.overflow(inf, "inv.zero", x);
 			}
 		} else {
 			if (x.bits == 0) {
-				return { bits: nan };
+				return { bits: inf };
 			}
 		}
 
-		int64 result = (int64(one) << precision) / x.bits;
+		int64 result = divRound(int64(one) << precision, x.bits);
 		static if (struct(Fixed32.overflow) == function) {
-			if (result >> 31 != result >> 63) {
+			if (result >> 31 != result >> 63 || result == int64(nan)) {
 				return Fixed32.overflow(result, "inv.result", x);
 			}
 		}
 		return { bits: result };
 	}
 
-	/// Compares two fixed point numbers: returns `-1` if `x` is less than `y`, `1` if greater, `0` if equal
-	static int32 cmp(Fixed32 x, Fixed32 y) {
-		// todo: overflow check
-		return int32(x.bits > y.bits) - int32(x.bits < y.bits);
-	}
-
 	static Fixed32 add(Fixed32 x, int32 y) {
 		static if (struct(Fixed32.overflow) == function) {
-			if (x.bits == nan || y == nan) {
+			if (y == nan || x.isUndefined()) {
 				return Fixed32.overflow(0, "add.i.args", x, y);
+			}
+			if (x.isInfinity()) {
+				return x;
 			}
 		}
 		int64 result = x.bits + (int64(y) << precision);
 		static if (struct(Fixed32.overflow) == function) {
-			if ((result >> 63) != (result >> 31)) {
+			if ((result >> 63) != (result >> 31) || result == int64(nan)) {
 				return Fixed32.overflow(result, "add.i.result", x, y);
 			}
 		}
@@ -170,11 +310,18 @@ struct Fixed32: 4 { // todo: packing should be automatically set to 4
 	}
 	static Fixed32 mul(Fixed32 x, int32 y) {
 		static if (struct(Fixed32.overflow) == function) {
-			if (x.bits == nan || y == nan) {
+			if (y == nan || x.isUndefined()) {
 				return Fixed32.overflow(0, "mul.i.args", x, y);
 			}
+			if (x.isInfinity()) {
+				if (y == 0) {
+					// inf * 0
+					return Fixed32.overflow(0, "mul.i.args", x, y);
+				}
+				return Fixed32.overflow(x.bits ^ y, "mul.i.args", x, y);
+			}
 			int64 result = int64(x.bits) * y;
-			if ((result >> 63) != (result >> 31)) {
+			if ((result >> 63) != (result >> 31) || result == int64(nan)) {
 				return Fixed32.overflow(result, "mul.i.result", x, y);
 			}
 			return { bits: result };
@@ -183,34 +330,43 @@ struct Fixed32: 4 { // todo: packing should be automatically set to 4
 	}
 	static Fixed32 div(Fixed32 x, int32 y) {
 		static if (struct(Fixed32.overflow) == function) {
-			if (x.bits == nan || y == -y) {
+			if (y == 0 || x.isUndefined()) {
+				if (y == 0 && x.bits != -x.bits) {
+					return Fixed32.overflow(x.bits, "div.i.zero", x, y);
+				}
 				return Fixed32.overflow(0, "div.i.args", x, y);
+			}
+			if (x.isInfinity()) {
+				return Fixed32.overflow(x.bits ^ y, "div.i.args", x, y);
 			}
 		} else {
 			if (y == 0) {
 				return { bits: nan };
 			}
 		}
-		return { bits: x.bits / y };
+		return { bits: divRound(x.bits, y) };
 	}
 	static Fixed32 madSat(Fixed32 x, Fixed32 y, Fixed32 z) {
 		static if (struct(Fixed32.overflow) == function) {
-			if (x.bits == nan || y.bits == nan || z.bits == nan) {
+			if (x.isUndefined() || y.isUndefined() || z.isUndefined()) {
 				return Fixed32.overflow(0, "mad.args", x, y, z);
 			}
 		}
 
 		int64 result = int64(x.bits) * int64(y.bits);
 		result += int64(z.bits) << precision;
-		result += result & half;
-		if ((result >> 63) != (result >> 31 + precision)) {
+		static if (useRounding) {
+			result += result & half;
+		}
+		if ((result >> 63) != (result >> 31 + precision) || result >> precision == int64(nan)) {
+			// saturate, including the result that would be the bit pattern of nan
 			return { bits: nan - Int64.sign(result) };
 		}
 		return { bits: result >> precision };
 	}
 	static Fixed32 divSat(Fixed32 x, Fixed32 y) {
 		static if (struct(Fixed32.overflow) == function) {
-			if (x.bits == nan || y.bits == -y.bits) {
+			if (y.bits == -y.bits || x.isUndefined()) {
 				if (y.bits == 0 && x.bits != -x.bits) {
 					return Fixed32.overflow(x.bits, "div.zero", x, y);
 				}
@@ -222,8 +378,9 @@ struct Fixed32: 4 { // todo: packing should be automatically set to 4
 			}
 		}
 
-		int64 result = (int64(x.bits) << precision) / y.bits;
-		if ((result >> 63) != (result >> 31)) {
+		int64 result = divRound(int64(x.bits) << precision, y.bits);
+		if ((result >> 63) != (result >> 31) || result == int64(nan)) {
+			// saturate, including the result that would be the bit pattern of nan
 			return { bits: nan - Int64.sign(result) };
 		}
 		return { bits: result };
@@ -233,19 +390,23 @@ struct Fixed32: 4 { // todo: packing should be automatically set to 4
 			return { bits: nan };
 		}
 
-		int64 result = (int64(one) << precision) / x.bits;
-		if (result >> 31 != result >> 63) {
+		int64 result = divRound(int64(one) << precision, x.bits);
+		if (result >> 31 != result >> 63 || result == int64(nan)) {
+			// saturate, including the result that would be the bit pattern of nan
 			return { bits: nan - Int64.sign(result) };
 		}
 		return { bits: result };
 	}
 
 
-
 	/// Returns the fractional part of the fixed point number
+	// Special cases:
+	//  * fract(NaN) = NaN
+	//  * fract(±Inf) = NaN
+	//  - fract(0) = 0
 	static Fixed32 fract(Fixed32 x) {
 		static if (struct(Fixed32.overflow) == function) {
-			if (x.bits == nan) {
+			if (!x.isFinite()) {
 				return Fixed32.overflow(0, "fract.args", x);
 			}
 		}
@@ -256,33 +417,68 @@ struct Fixed32: 4 { // todo: packing should be automatically set to 4
 	}
 
 	/// Computes the largest integer that is less than or equal to `x`
+	// Special cases:
+	//  * floor(NaN) = NaN
+	//  - floor(+Inf) = +Inf
+	//  * floor(min) = -Inf if the result is not representable
+	//  - floor(finite) = greatest integer not greater than x
 	static Fixed32 floor(Fixed32 x) {
 		static if (struct(Fixed32.overflow) == function) {
-			if (x.bits == nan) {
+			if (x.isUndefined()) {
 				return Fixed32.overflow(0, "floor.args", x);
+			}
+			if (x.isPosInf()) {
+				return x;
+			}
+			if (x.bits < nan + one) {
+				// the result is not representable, including -inf
+				return { bits: -inf };
 			}
 		}
 		return { bits: x.bits & ~mask };
 	}
 
 	/// Computes the smallest integer that is greater than or equal to `x`
+	// Special cases:
+	//  * ceil(NaN) = NaN
+	//  - ceil(-Inf) = -Inf
+	//  * ceil(max) = +Inf if the result is not representable
+	//  - ceil(finite) = least integer not less than x
 	static Fixed32 ceil(Fixed32 x) {
 		static if (struct(Fixed32.overflow) == function) {
-			if (x.bits == nan) {
+			if (x.isUndefined()) {
 				return Fixed32.overflow(0, "ceil.args", x);
+			}
+			if (x.isNegInf()) {
+				return x;
+			}
+			if (x.bits > inf - mask) {
+				// the result is not representable, including +inf
+				return { bits: inf };
 			}
 		}
 		return { bits: -(-x.bits & ~mask) };
 	}
 
 	/// Computes the nearest integer to `x`
+	// Special cases:
+	//  * round(NaN) = NaN
+	//  - round(±Inf) = ±Inf
+	//  * round(max) = +Inf if the result is not representable
+	//  * round(min) = -Inf if the result is not representable
 	static Fixed32 round(Fixed32 x) {
 		static if (struct(Fixed32.overflow) == function) {
-			if (x.bits == nan) {
+			if (x.isUndefined()) {
 				return Fixed32.overflow(0, "round.args", x);
 			}
+			if (x.bits > inf - half) {
+				// the result is not representable
+				return { bits: inf };
+			}
+			if (x.bits < nan + half) {
+				return { bits: -inf };
+			}
 		}
-		// todo: check overflow
 		return { bits: (x.bits + half) & ~mask };
 	}
 
@@ -302,7 +498,7 @@ struct Fixed32: 4 { // todo: packing should be automatically set to 4
 Fixed32 Fixed32(int32 value) {
 	int64 result = int64(value) << Fixed32.precision;
 	static if (struct(Fixed32.overflow) == function) {
-		if ((result >> 63) != (result >> 31)) {
+		if ((result >> 63) != (result >> 31) || result == int64(Fixed32.nan)) {
 			return Fixed32.overflow(result, "Fixed32", value);
 		}
 	}
@@ -316,20 +512,22 @@ inline int32(Fixed32 value!) = value.bits >> Fixed32.precision;
 Fixed32 Fixed32(float64 value) {
 	static float64 max = float64(Fixed32.nan - 1) / Fixed32.one;
 
-	int64 result = Float64.round(value * Fixed32.one);
 	static if (struct(Fixed32.overflow) == function) {
 		if (value > max || value < -max || value != value) {
 		// if (result >> 63 != result >> 31) { int64(nan) == 0 on arm?
-			return Fixed32.overflow(result, "Fixed32", value);
+			return Fixed32.overflow(value != value ? 0 : Float64.sign(value), "Fixed32", value);
 		}
 	}
-	return { bits: result };
+	return { bits: Float64.round(value * Fixed32.one) };
 }
 
 /// Convert the fixed point `value` to floating point value
 float64 float64(Fixed32 value) {
-	if (value.bits == Fixed32.nan) {
+	if (value.isUndefined()) {
 		return Float64.nan;
+	}
+	if (value.isInfinity()) {
+		return value.bits / 0.;
 	}
 	return value.bits / float64(Fixed32.one);
 }

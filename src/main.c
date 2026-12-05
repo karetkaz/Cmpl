@@ -306,7 +306,9 @@ struct userContextRec {
 	int warnLevel;               // compile log level
 	int raiseLevel;              // runtime log level
 	size_t memory;               // memory to use
+
 	clock_t rtTime;              // time of execution
+	clock_t (*clock)();
 
 	// debug ...
 	FILE *in;                    // debugger input
@@ -352,7 +354,7 @@ struct userContextRec {
 	unsigned dmpDetails:1;       // dump detailed info
 	unsigned dmpParams:1;        // dump parameters and fields
 	unsigned dmpAsmStmt:1;       // print source code position/statements
-	unsigned hideOffsets:1;      // remove offsets, bytecode, and durations from dumps
+	unsigned hideOffsets:1;      // remove offsets in bytecode
 	unsigned dmpSymbols:2;       // 0: from file, 1: from unit; 2: all compiled; 3: builtin symbols
 	unsigned dmpGlobals:2;       // dump global variable, [function, [typename]] values
 	unsigned dmpMemoryUse:2;     // dump memory allocation [used, [free] heap memory chunks]
@@ -562,9 +564,9 @@ static inline int canDump(userContext ctx, symn sym) {
 	return strEquals(sym->file, ctx->rt->main->unit);
 }
 
-static callStackItem enterMethod(userContext usr, size_t ss, dbgn callee) {
+static callStackItem enterMethod(userContext usr, size_t ss, dbgn callee, clock_t time) {
 	callStackItem top = addBuff(&usr->callStack, NULL);
-	top->time = clock();
+	top->time = time;
 	top->fun = callee->fun;
 	top->dbg = callee;
 	top->ss = ss;
@@ -576,11 +578,10 @@ static callStackItem enterMethod(userContext usr, size_t ss, dbgn callee) {
 	}
 	return top;
 }
-static clock_t leaveMethod(userContext usr) {
+static clock_t leaveMethod(userContext usr, clock_t time) {
 	callStackItem top = popBuff(&usr->callStack, NULL);
 	dbgn callee = top->dbg;
 
-	clock_t time = clock();
 	int recursive = 0;
 
 	callStackItem data = (callStackItem) usr->callStack.ptr;
@@ -960,6 +961,15 @@ static void dumpJsonUsage(FILE *out, const char **esc, int indent) {
 	}
 	printFmt(out, esc, "%I]\n", indent);
 }
+
+static clock_t incClock() {
+	static clock_t tick = 0;
+	if (CLOCKS_PER_SEC < 1000) {
+		return tick += 1;
+	}
+	return tick += CLOCKS_PER_SEC / 1000;
+}
+
 static void dumpJsonApi(userContext ctx, symn sym) {
 	static const char *const JSON_KEY_DOC = "doc";
 	static const char *const JSON_KEY_ASM = "asm";
@@ -1026,7 +1036,7 @@ static vmError jsonProfile(dbgContext ctx, vmError error, size_t pc, size_t ss, 
 		callStackItem top = topBuff(&usr->callStack);
 		while (top != NULL && top->ss >= ss) {
 			printFmt(out, esc, ",%d,%d,%d", top->time, ctx->usedMem, -1);
-			leaveMethod(usr);
+			leaveMethod(usr, usr->clock());
 			top = topBuff(&usr->callStack);
 		}
 
@@ -1044,11 +1054,12 @@ static vmError jsonProfile(dbgContext ctx, vmError error, size_t pc, size_t ss, 
 		// just an instruction, not a call or return
 		return noError;
 	}
+	clock_t time = usr->clock();
 	if (mode > 0) {
-		callStackItem top = enterMethod(rt->usr, ss, dbg);
+		callStackItem top = enterMethod(rt->usr, ss, dbg, time);
 		printFmt(out, esc, ",%d,%d,%d", top->time, ctx->usedMem, pc);
 	} else {
-		clock_t time = leaveMethod(usr);
+		leaveMethod(usr, time);
 		printFmt(out, esc, ",%d,%d,%d", time, ctx->usedMem, -1);
 	}
 
@@ -1465,8 +1476,7 @@ static void dumpApiText(userContext ctx, symn sym) {
 				if (!ctx->hideOffsets) {
 					dmpMode ofsMode = isStatic(param) ? prAbsOffs : prRelOffs;
 					printFmt(out, esc, "%I.field %.T: %?T (size: %d, offs: %.*a, cast: %K)\n", indent, param, param->type, param->size, ofsMode, param->offs, kindOf(param));
-				}
-				else {
+				} else {
 					printFmt(out, esc, "%I.field %.T: %?T (size: %d, cast: %K)\n", indent, param, param->type, param->size, kindOf(param));
 				}
 			}
@@ -1475,8 +1485,7 @@ static void dumpApiText(userContext ctx, symn sym) {
 			if (!ctx->hideOffsets) {
 				dmpMode ofsMode = isStatic(param) ? prAbsOffs : prRelOffs;
 				printFmt(out, esc, "%I.param %.T: %?T (size: %d, offs: %.*a, cast: %K)\n", indent, param, param->type, param->size, ofsMode, param->offs, kindOf(param));
-			}
-			else {
+			} else {
 				printFmt(out, esc, "%I.param %.T: %?T (size: %d, cast: %K)\n", indent, param, param->type, param->size, kindOf(param));
 			}
 		}
@@ -1899,7 +1908,7 @@ static void dumpApiMarkdown(userContext ctx, symn sym) {
 }
 
 //~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ console debugger and profiler
-static void traceMethods(userContext ctx, int mode, symn fun) {
+static void traceMethods(userContext ctx, int mode, symn fun, clock_t time) {
 	if (!ctx->traceMethods) {
 		return;
 	}
@@ -1914,7 +1923,7 @@ static void traceMethods(userContext ctx, int mode, symn fun) {
 	}
 
 	if (ctx->traceTime) {
-		double now = clock() * 1000. / CLOCKS_PER_SEC;
+		double now = time * 1000. / CLOCKS_PER_SEC;
 		printFmt(out, esc, "[% 3.2F] ", now);
 	}
 	if (mode > 0) {
@@ -1923,7 +1932,7 @@ static void traceMethods(userContext ctx, int mode, symn fun) {
 		printFmt(out, esc, "% I< %T\n", ctx->callStack.cnt, fun);
 	}
 }
-static void traceOpcodes(userContext ctx, size_t ss, void *stack, size_t pc, dbgn dbg) {
+static void traceOpcodes(userContext ctx, size_t ss, void *stack, size_t pc, dbgn dbg, clock_t time) {
 	if (!ctx->traceOpcodes) {
 		return;
 	}
@@ -1968,7 +1977,7 @@ static void traceOpcodes(userContext ctx, size_t ss, void *stack, size_t pc, dbg
 		textDumpDbg(out, esc, ctx, NULL, dbg, 0);
 	}
 	if (ctx->traceTime) {
-		double now = clock() * 1000. / CLOCKS_PER_SEC;
+		double now = time * 1000. / CLOCKS_PER_SEC;
 		printFmt(out, esc, "[% 3.2F]: ", now);
 	}
 	textDumpAsm(out, esc, pc, ctx, 0);
@@ -1989,7 +1998,7 @@ static vmError dbgProfile(dbgContext ctx, vmError error, size_t pc, size_t ss, v
 	if (error != noError) {
 		callStackItem top = topBuff(&usr->callStack);
 		while (top != NULL && top->ss >= ss) {
-			leaveMethod(usr);
+			leaveMethod(usr, usr->clock());
 			top = topBuff(&usr->callStack);
 		}
 
@@ -2010,20 +2019,21 @@ static vmError dbgProfile(dbgContext ctx, vmError error, size_t pc, size_t ss, v
 
 		dbg->exec += 1;
 		// just an instruction, not a call or return
-		traceOpcodes(usr, ss, sp, pc, dbg);
+		traceOpcodes(usr, ss, sp, pc, dbg, 0);
 
 		return noError;
 	}
+	clock_t time = usr->clock();
 	if (mode > 0) {
-		traceMethods(usr, mode, dbg->fun);
-		enterMethod(rt->usr, ss, dbg);
+		traceMethods(usr, mode, dbg->fun, time);
+		enterMethod(rt->usr, ss, dbg, time);
 	} else {
 		callStackItem top = topBuff(&usr->callStack);
 		dieif(top == NULL, ERR_INTERNAL_ERROR);
 		dieif(top->fun != dbg->fun, ERR_INTERNAL_ERROR);
 
-		leaveMethod(usr);
-		traceMethods(usr, mode, top->fun);
+		leaveMethod(usr, time);
+		traceMethods(usr, mode, top->fun, time);
 	}
 
 	(void) sp;
@@ -2043,7 +2053,7 @@ static vmError dbgDebug(dbgContext ctx, vmError error, size_t pc, size_t ss, voi
 		else if (usr->dbgCommand == dbgStepOut && mode < 0) {
 			usr->dbgNextBreak = (size_t) -1;
 		}
-		traceMethods(usr, mode, NULL);
+		traceMethods(usr, mode, NULL, 0);
 		return noError;
 	}
 
@@ -2112,7 +2122,7 @@ static vmError dbgDebug(dbgContext ctx, vmError error, size_t pc, size_t ss, voi
 		printFmt(out, esc, "\n");
 		usr->dbgNextValue = NULL;
 	}
-	traceOpcodes(usr, ss, sp, pc, dbg);
+	traceOpcodes(usr, ss, sp, pc, dbg, 0);
 
 	// print error type
 	if (breakMode & brkPrint) {
@@ -2293,6 +2303,7 @@ int main(int argc, char *argv[]) {
 	extra.in = stdin;
 	extra.out = stdout;
 	extra.std = cmplUnit;
+	extra.clock = clock;
 	extra.dmpSymbols = 0;  // by default print symbols from main file only
 	extra.dbgCommand = dbgResume;	// last command: resume
 	extra.dbgOnError = brkPause | brkPrint | brkTrace;
@@ -2922,10 +2933,6 @@ int main(int argc, char *argv[]) {
 					extra.errPrivateAccess = !on;
 					arg2 += 7;
 				}
-				else if (strBegins(arg2 + 1, "offsets")) {
-					extra.hideOffsets = !on;
-					arg2 += 8;
-				}
 				else if (strBegins(arg2 + 1, "steps")) {
 					extra.steps = on ? "\n---------- " : NULL;
 					arg2 += 6;
@@ -2940,6 +2947,8 @@ int main(int argc, char *argv[]) {
 				}
 				else if (strBegins(arg2 + 1, "test")) {
 					extra.runsInTestMode = on;
+					extra.hideOffsets = on;
+					extra.clock = incClock;
 					arg2 += 5;
 				}
 				else {
@@ -3283,14 +3292,14 @@ int main(int argc, char *argv[]) {
 			extra.dmpAsmStmt = 1;
 		}
 		if (extra.steps != NULL) {printLog(extra.rt, raisePrint, NULL, 0, "%sExecute: byte-code", extra.steps);}
-		long start = clock();
+		clock_t start = extra.clock();
 		if (execute(rt, NULL) == noError) {
 			// clear caught errors
 			rt->errors = 0;
-		}
-		else {
+		} else {
 			rt->errors = 1;
 		}
+		extra.rtTime = extra.clock() - start;
 		if (dbg != NULL) {
 			size_t dataCnt = dbg->statements.cnt;
 			dbgn data = (dbgn) dbg->statements.ptr;
@@ -3339,7 +3348,6 @@ int main(int argc, char *argv[]) {
 				}
 			}
 		}
-		extra.rtTime = clock() - start;
 	}
 
 	if (rt->errors == 0) {
@@ -3354,9 +3362,8 @@ int main(int argc, char *argv[]) {
 	}
 
 	if (extra.steps != NULL) {
-		clock_t runTime = extra.hideOffsets ? 0 : extra.rtTime;
 		printLog(extra.rt, raisePrint, NULL, 0, "%sExitcode: %d, time: %.3F ms",
-			extra.steps, rt->errors, runTime  * 1000. / CLOCKS_PER_SEC
+			extra.steps, rt->errors, extra.rtTime  * 1000. / CLOCKS_PER_SEC
 		);
 	}
 

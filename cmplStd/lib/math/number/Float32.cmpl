@@ -18,6 +18,14 @@ static struct Float32 {
 	/// Computes the largest integer value not greater than the input
 	static float32 floor(float32 x) {
 		float32 mod = x % 1;
+		if (mod != mod) {
+			// floor(±Inf) = ±Inf, floor(NaN) = NaN
+			return x;
+		}
+		if (mod == 0) {
+			// integers are returned unchanged, including negative zero
+			return x;
+		}
 		if (mod < 0) {
 			mod += 1;
 		}
@@ -28,7 +36,18 @@ static struct Float32 {
 	inline ceil(float32 x) = -floor(-x);
 
 	/// Computes the nearest integer to the input
-	inline round(float32 x) = floor(x + .5f);
+	// halfway cases are rounded up; `x + .5` is not used, because it is not exact for large values and just below .5
+	static float32 round(float32 x) {
+		float32 result = floor(x);
+		if (x - result >= .5f) {
+			result += 1;
+		}
+		if (result == 0) {
+			// keep the sign of the value: round(-0.2) = -0
+			return x * 0;
+		}
+		return result;
+	}
 
 	/// Returns the signum of the input (`0` if zero, `-1` if negative, `1` if positive)
 	inline sign(float32 x) = int32(x > 0) - int32(x < 0);
@@ -42,7 +61,8 @@ static struct Float32 {
 	}
 
 	/// Returns the absolute value of the input
-	inline abs(float32 x) = x < 0 ? -x : x;
+	// the sign bit is cleared, so the result is positive for negative zero too
+	inline abs(float32 x) = fromBits(toBits(x) & 0x7fffffffU);
 
 	/// Returns the smaller value from the input values
 	inline min(float32 a, float32 b) = a < b ? a : b;

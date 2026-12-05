@@ -108,6 +108,55 @@ static int isInlineValue(astn arg) {
 	return 0;
 }
 
+/// Check whether an expression can safely read an aliased argument without modifying it.
+static int isReadOnlyExpr(astn ast) {
+	for (; ast != NULL; ast = ast->next) {
+		switch (ast->kind) {
+			case TOKEN_val:
+			case TOKEN_var:
+				break;
+
+			case OPER_fnc: {
+				symn function = linkOf(ast->op.lhso, 0);
+				if (function == NULL || !isTypename(function) || !isReadOnlyExpr(ast->op.rhso)) {
+					return 0;
+				}
+				break;
+			}
+
+			case OPER_adr:
+			case ASGN_set:
+			case ASGN_mul:
+			case ASGN_div:
+			case ASGN_mod:
+			case ASGN_add:
+			case ASGN_sub:
+			case ASGN_shl:
+			case ASGN_shr:
+			case ASGN_and:
+			case ASGN_xor:
+			case ASGN_ior:
+				return 0;
+
+			default: {
+				const int args = token_tbl[ast->kind].args;
+				if (args == 1 && !isReadOnlyExpr(ast->op.rhso)) {
+					return 0;
+				}
+				if (args == 2 &&
+					(!isReadOnlyExpr(ast->op.lhso) || !isReadOnlyExpr(ast->op.rhso))) {
+					return 0;
+				}
+				if (args == 0) {
+					return 0;
+				}
+				break;
+			}
+		}
+	}
+	return 1;
+}
+
 static inline int isTypeCast(symn sym) {
 	if (sym->params == NULL || sym->tag == NULL) {
 		return 0;
@@ -1615,6 +1664,18 @@ static ccKind genCallArgs(ccContext ctx, astn ast, ccKind get) {
 		if (arg && arg->kind == PNCT_dot3 && isVariadic(prm)) {
 			// drop `...`
 			arg = arg->op.rhso;
+		}
+
+		// A read-only expanded expression can use a stack variable directly,
+		// avoiding a temporary argument and result copy.
+		if (expand && inlined != NULL && isReadOnlyExpr(inlined) && arg != NULL && arg->kind == TOKEN_var) {
+			symn variable = arg->id.link;
+			if (variable != NULL && isVariable(variable) && !isStatic(variable) && !isInline(variable) &&
+				variable->offs != 0 &&
+				variable->type == prm->type && variable->size == prm->size) {
+				prm->offs = variable->offs;
+				continue;
+			}
 		}
 
 		// allocate space for uninitialized arguments

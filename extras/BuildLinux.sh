@@ -56,7 +56,7 @@ if [ -n "$CMPL_API" ] && ! $CMPL_BIN/cmpl -dump.scite "$CMPL_API" "$CMPL_BIN/lib
 	exit 1
 fi
 
-TEST_FLAGS="$(echo -X+steps+fold+fast-stdin-glob-offsets -api/A/d/p -asm/n/s -ast -doc -use)"
+TEST_FLAGS="$(echo -X+steps+test+fold+fast-stdin-glob -api/A/d/p -asm/n/s -ast -doc -use)"
 [ -f $BIN_WCC/cmpl ] && $BIN_WCC/cmpl -debug/G/M $TEST_FLAGS -log/d/15 "$BIN_WCC.test-dump.cmpl" "cmplStd/test/test.cmpl"
 if ! $CMPL_BIN/cmpl -debug/G/M $TEST_FLAGS -log/d/15 "$CMPL_BIN/test-std.cmpl" "cmplStd/test/test.cmpl"; then
 	echo "main test failed: $TEST_FLAGS"
@@ -65,11 +65,11 @@ fi
 
 # dump symbols, assembly, syntax tree and global variables
 $CMPL_BIN/cmpl -debug/G/M $TEST_FLAGS -log/d/15 "$CMPL_BIN/test.cmpl" -dump.ast.xml "$CMPL_BIN/test.xml" "$CMPL_BIN/libFile.so" "$CMPL_BIN/libGfx.so" "cmplStd/test/test.cmpl"
-$CMPL_BIN/cmpl -X-offsets -api/A/d/p -doc -log/d "$CMPL_BIN/test.api.cmpl" "$CMPL_BIN/libFile.so" "$CMPL_BIN/libGfx.so" "cmplStd/test/test.cmpl"
-$CMPL_BIN/cmpl -X-offsets -asm/A/d/p/n/s -log/d "$CMPL_BIN/test.asm.cmpl" "$CMPL_BIN/libFile.so" "$CMPL_BIN/libGfx.so" "cmplStd/test/test.cmpl"
+$CMPL_BIN/cmpl -X+test -api/A/d/p -doc -log/d "$CMPL_BIN/test.api.cmpl" "$CMPL_BIN/libFile.so" "$CMPL_BIN/libGfx.so" "cmplStd/test/test.cmpl"
+$CMPL_BIN/cmpl -X+test -asm/A/d/p/n/s -log/d "$CMPL_BIN/test.asm.cmpl" "$CMPL_BIN/libFile.so" "$CMPL_BIN/libGfx.so" "cmplStd/test/test.cmpl"
 $CMPL_BIN/cmpl -profile/t/P/G/M $TEST_FLAGS -dump.json "$CMPL_BIN/test.json" "$CMPL_BIN/libFile.so" "$CMPL_BIN/libGfx.so" "cmplStd/test/test.cmpl"
 
-TEST_FLAGS=-X-stdin+steps-offsets+native
+TEST_FLAGS=-X-stdin+steps
 read -rsn1 -p "press T or enter to run in test mode, R for normal run, C to compile only, any other key to skip testing: "
 case "$REPLY" in
 	"T" | "t" | "")

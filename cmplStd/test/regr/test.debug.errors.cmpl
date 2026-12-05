@@ -1,4 +1,4 @@
-#!/usr/bin/env -S ${CMPL_HOME}/extras/CmplDiffTest.sh -X-stdin-offsets -debug
+#!/usr/bin/env -S ${CMPL_HOME}/extras/CmplDiffTest.sh -X-stdin+test -debug
 
 // errors in debug mode: an error caught by `recover` is returned as its error code,
 // an uncaught error is reported and stops the execution

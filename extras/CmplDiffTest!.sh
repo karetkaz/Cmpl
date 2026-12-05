@@ -17,7 +17,7 @@ if [ ! -d "$CMPL_BIN" ]; then
 fi
 
 MARKER="/* - expected output:"
-CMPL_FLAGS="-X-offsets-steps-warn"
+CMPL_FLAGS="-X+test-steps-warn"
 
 if [ $# -eq 0 ]; then
 	echo "usage: $(basename "$0") [cmpl-flags...] <file>"

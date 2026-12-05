@@ -57,8 +57,16 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 
 
 	/// Computes the largest integer value not greater than the input
-	static float64 floor(float64 x) {
+	static float64 floor!(float64 x) {
 		float64 mod = x % 1;
+		if (mod != mod) {
+			// floor(±Inf) = ±Inf, floor(NaN) = NaN
+			return x;
+		}
+		if (mod == 0) {
+			// integers are returned unchanged, including negative zero
+			return x;
+		}
 		if (mod < 0) {
 			mod += 1;
 		}
@@ -66,13 +74,22 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 	}
 
 	/// Computes the smallest integer not less than the input
-	static float64 ceil(float64 x) {
+	static float64 ceil!(float64 x) {
 		return -floor(-x);
 	}
 
 	/// Computes the nearest integer to the input
-	static float64 round(float64 x) {
-		return floor(x + .5);
+	// halfway cases are rounded up; `x + .5` is not used, because it is not exact for large values and just below .5
+	static float64 round!(float64 x) {
+		float64 result = floor(x);
+		if (x - result >= .5) {
+			result += 1;
+		}
+		if (result == 0) {
+			// keep the sign of the value: round(-0.2) = -0
+			return x * 0;
+		}
+		return result;
 	}
 
 
@@ -89,8 +106,9 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 	inline sign(float64 x) = int32(x > 0) - int32(x < 0);
 
 	/// Returns the absolute value of the input
+	// the sign bit is cleared, so the result is positive for negative zero too
 	static float64 abs(float64 x) {
-		return x < 0 ? -x : x;
+		return fromBits(toBits(x) & ~(1U << 63));
 	}
 
 	/// Compute least significant bit (Unit in the Last Place) for a number.
@@ -194,6 +212,11 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 			}
 			intPart = 0;
 			return x;
+		}
+		if (isPosInf(x)) {
+			// modf(±Inf) = ±0, ±Inf
+			intPart = x;
+			return 0;
 		}
 		float64 result = x % 1;
 		intPart = x - result;
@@ -424,13 +447,38 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 		return expmulti(hi, lo, k);
 	}
 
+	// Returns the natural logarithm of `1 + x`, accurate for values near zero
+	// `1 + x` is rounded, the correction factor is: x / ((1 + x) - 1)
+	static float64 ln1p(float64 x) {
+		float64 u = 1 + x;
+		if (u == 1) {
+			return x;
+		}
+		float64 d = u - 1;
+		if (d == x) {
+			// exact, including infinity
+			return ln(u);
+		}
+		return ln(u) * (x / d);
+	}
+
 	/// Returns the base-2 logarithm of the argument `x`.
 	static float64 log2(float64 x) {
 		static if (System.Compiler.preferNativeCalls && struct(float64.log2) != null) {
 			// use the native method if available
 			return float64.log2(x);
 		}
-		return ln(x) / ln2;
+
+		// x = frac * 2 ** exp, where frac is in the range [sqrt(2) / 2, sqrt(2))
+		// so the result is exact for the powers of two, and there is no cancellation near one
+		// the special cases are handled by `ln`: frexp returns zero, infinity and nan unchanged
+		int32 exp;
+		float64 frac = frexp(x, &exp);
+		if (frac < sqrt2 / 2) {
+			frac *= 2;
+			exp -= 1;
+		}
+		return exp + ln(frac) / ln2;
 	}
 
 	///	Returns the base-2 exponential of the argument `x`.
@@ -439,12 +487,60 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 			// use the native method if available
 			return float64.exp2(x);
 		}
-		return exp(x * ln2);
+
+		// Special cases are:
+		//   * exp2(+Inf) = +Inf
+		//   * exp2(-Inf) = 0
+		//   * exp2(NaN) = NaN
+		if (x != x) {
+			return x;
+		}
+		if (x >= 1024) {
+			return inf;
+		}
+		if (x < -1075) {
+			return 0;
+		}
+
+		// 2 ** x = 2 ** k * e ** ((x - k) * ln(2)), where k is the nearest integer, and `x - k` is exact
+		// so the result is exact for integers
+		float64 k = round(x);
+		return ldexp(exp((x - k) * ln2), int32(k));
 	}
 
 	/// Returns the base-10 logarithm of the argument `x`.
+	// log10(x) = n + log10(x / 10 ** n), where n is the nearest integer to the logarithm, so x / 10 ** n is near one
+	// the powers of 10 up to 22 are exact, the larger ones are divided in more steps, each rounded correctly;
+	// the accumulated error is far below the precision of `n`, so the result is exact for the powers of 10
 	static float64 log10(float64 x) {
-		return ln(x) / ln10;
+		float64 result = ln(x) / ln10;
+		if (result - result != 0) {
+			// log10(NaN) = NaN, log10(x < 0) = NaN, log10(0) = -Inf, log10(+Inf) = +Inf
+			return result;
+		}
+
+		float64 n = round(result);
+		float64 p22 = 1;
+		for (int i = 0; i < 22; i += 1) {
+			p22 *= 10;
+		}
+		int32 k = n;
+		for (; k > 22; k -= 22) {
+			x /= p22;
+		}
+		for (; k < -22; k += 22) {
+			x *= p22;
+		}
+		float64 p = 1;
+		for (int i = k < 0 ? -k : k; i > 0; i -= 1) {
+			p *= 10;
+		}
+		if (k < 0) {
+			x *= p;
+		} else {
+			x /= p;
+		}
+		return n + ln1p(x - 1) / ln10;
 	}
 
 	/// Returns the logarithm of the specified `base` of the argument `x`.
@@ -669,6 +765,94 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 	inline degrees(float64 radians) = float64(radians * 180 / pi);
 
 
+	// Reduces the argument of the circular functions: x * 2 / pi = quadrant + fraction, without loss of precision
+	// `x` must be finite and at least 1, the result is the quadrant modulo 4, the fraction is in the range [0, 1)
+	// `complement` is `1 - fraction`, computed from the bits, so it is precise even if the fraction is close to one
+	// the mantissa of `x` is multiplied by a 224 bit window of 2 / pi, selected by the exponent:
+	// the more significant bits would give multiples of 4, the less significant ones are below the needed precision
+	static int32 reduce(float64 x, float64 fraction&, float64 complement&) {
+		// the fraction bits of 2 / pi, 32 bits in each element, enough for the largest exponent
+		static uint32 twoOverPi![] = {
+			0xa2f9836e, 0x4e441529, 0xfc2757d1, 0xf534ddc0, 0xdb629599, 0x3c439041,
+			0xfe5163ab, 0xdebbc561, 0xb7246e3a, 0x424dd2e0, 0x06492eea, 0x09d1921c,
+			0xfe1deb1c, 0xb129a73e, 0xe88235f5, 0x2ebb4484, 0xe99c7026, 0xb45f7e41,
+			0x3991d639, 0x835339f4, 0x9c845f8b, 0xbdf9283b, 0x1ff897ff, 0xde05980f,
+			0xef2f118b, 0x5a0a6d1f, 0x6d367ecf, 0x27cb09b7, 0x4f463f66, 0x9e5fea2d,
+			0x7527bac7, 0xebe5f17b, 0x3d0739f7, 0x8a5292ea, 0x6bfb5fb1, 0x1f8d5d08,
+			0x56033046, 0xfc7b6bab,
+		};
+
+		uint64 bits = toBits(x);
+		int32 e = int32((bits >> 52) & 0x7ff) - 1075;
+		uint64 m = (bits & ((1U << 52) - 1)) | (1U << 52);
+		uint64 m0 = m & 0xffffffffU;
+		uint64 m1 = m >> 32;
+
+		// x * 2 / pi = product * 2 ** (d - 224), where the product is a 277 bit integer
+		int32 first = 0;
+		if (e >= 2) {
+			first = (e - 2) / 32;
+		}
+		int32 d = e - 32 * first;
+
+		uint64 p[12] = {...?};
+		for (int i = 0; i < p.length; i += 1) {
+			p[i] = 0;
+		}
+		for (int k = 0; k < 7; k += 1) {
+			uint64 w = twoOverPi[first + 6 - k];
+			uint64 lo = w * m0;
+			uint64 hi = w * m1;
+			p[k] += lo & 0xffffffffU;
+			p[k + 1] += (lo >> 32) + (hi & 0xffffffffU);
+			p[k + 2] += hi >> 32;
+		}
+		for (int i = 0; i < p.length - 1; i += 1) {
+			p[i + 1] += p[i] >> 32;
+			p[i] &= 0xffffffffU;
+		}
+
+		// extract the 2 integer bits, and 128 fraction bits below the binary point
+		int32 pos = 224 - d - 128;
+		int32 idx = pos >> 5;
+		int32 shr = pos & 31;
+		uint64 f1 = p[idx] | (p[idx + 1] << 32);
+		uint64 f0 = p[idx + 2] | (p[idx + 3] << 32);
+		uint64 quad = p[idx + 4] | (p[idx + 5] << 32);
+		if (shr != 0) {
+			f1 = (f1 >> shr) | (f0 << 64 - shr);
+			f0 = (f0 >> shr) | (quad << 64 - shr);
+			quad >>= shr;
+		}
+
+		// convert the smaller one of the fraction and its complement, so the leading zero bits do not cost precision
+		bool negate = (f0 >> 63) != 0;
+		if (negate) {
+			// negate the 128 bit fraction
+			f1 = -f1;
+			f0 = ~f0;
+			if (f1 == 0) {
+				f0 += 1;
+			}
+		}
+
+		// every 32 bit part is converted exactly, then summed up starting with the least significant one
+		float64 s32 = 1. / (1 << 30) / 4;	// 2 ** -32
+		float64 value = int64(f1 & 0xffffffffU);
+		value = value * s32 + int64(f1 >> 32);
+		value = value * s32 + int64(f0 & 0xffffffffU);
+		value = value * s32 + int64(f0 >> 32);
+		value *= s32;
+		if (negate) {
+			complement = value;
+			fraction = 1 - value;
+		} else {
+			fraction = value;
+			complement = 1 - value;
+		}
+		return quad & 3;
+	}
+
 	// adapted from: https://9p.io/sources/plan9/sys/src/libc/port/sin.c
 	static float64 sincos(float64 x, int32 quad) {
 		enum: float64 {
@@ -683,29 +867,33 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 			q3: .1326534908786136358911494e3,
 		}
 
+		if (x - x != 0) {
+			// sin(±Inf) = NaN, sin(NaN) = NaN
+			return nan;
+		}
 		if (x < 0) {
 			x = -x;
 			quad += 2;
 		}
 
 		float64 y;
-		x *= 2 / pi;	/* underflow? */
-		if (x > 32764) {
-			float64 e;
-			y = modf(x, &e);
-			e += quad;
-
-			float64 f;
-			modf(0.25 * e, &f);
-			quad = e - 4 * f;
+		if (x >= 1) {
+			// the multiplication with the rounded 2 / pi would lose precision near the multiples of pi / 2
+			float64 complement;
+			quad += reduce(x, &y, &complement);
+			quad &= 3;
+			if (quad & 1) {
+				y = complement;
+			}
 		} else {
+			x *= 2 / pi;	/* underflow? */
 			int32 k = x;
 			y = x - k;
 			quad += k;
 			quad &= 3;
-		}
-		if (quad & 1) {
-			y = 1 - y;
+			if (quad & 1) {
+				y = 1 - y;
+			}
 		}
 		if (quad > 1) {
 			y = -y;
@@ -745,8 +933,13 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 		}
 
 		if (x > lossth) {
-			//error("total loss of precision");
-			return 0;
+			// the reduction below would lose all the precision, use the precise one
+			float64 s = sincos(x, 0);
+			float64 c = sincos(x, 1);
+			if (flag) {
+				return sign * (c / s);
+			}
+			return sign * (s / c);
 		}
 
 		/* compute x mod PIO4 */
@@ -799,11 +992,50 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 			return float64.atan2(y, x);
 		}
 
-		if (y + x == y) {
-			if (y >= 0) {
-				return pi / 2;
+		// Special cases are (in order):
+		//   * atan2(y, NaN) = NaN
+		//   * atan2(NaN, x) = NaN
+		//   * atan2(+0, x>=0) = +0
+		//   * atan2(-0, x>=0) = -0
+		//   * atan2(+0, x<=-0) = +Pi
+		//   * atan2(-0, x<=-0) = -Pi
+		//   * atan2(y>0, 0) = +Pi/2
+		//   * atan2(y<0, 0) = -Pi/2
+		//   * atan2(+Inf, +Inf) = +Pi/4
+		//   * atan2(-Inf, +Inf) = -Pi/4
+		//   * atan2(+Inf, -Inf) = 3Pi/4
+		//   * atan2(-Inf, -Inf) = -3Pi/4
+		//   * atan2(y, +Inf) = 0
+		//   * atan2(y>0, -Inf) = +Pi
+		//   * atan2(y<0, -Inf) = -Pi
+		//   * atan2(+Inf, x) = +Pi/2
+		//   * atan2(-Inf, x) = -Pi/2
+		if (x != x || y != y) {
+			return nan;
+		}
+		if (y == 0) {
+			if (x > 0 || (x == 0 && (toBits(x) >> 63) == 0)) {
+				return y;
 			}
-			return -pi / 2;
+			return copysign(pi, y);
+		}
+		if (x == 0) {
+			return copysign(pi / 2, y);
+		}
+		if (isInfinity(x)) {
+			if (x > 0) {
+				if (isInfinity(y)) {
+					return copysign(pi / 4, y);
+				}
+				return copysign(0., y);
+			}
+			if (isInfinity(y)) {
+				return copysign(3 * pi / 4, y);
+			}
+			return copysign(pi, y);
+		}
+		if (isInfinity(y)) {
+			return copysign(pi / 2, y);
 		}
 
 		enum: float64 {
@@ -842,24 +1074,28 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 			return pi / 4 + xatan((x - 1) / (x + 1));
 		}
 
-		y = y / x;
-		if (y <= 0) {
-			y = -satan(-y);
-			if (x < 0) {
-				y += pi;
-			}
+		// the quadrant is selected by the sign of `y`, the quotient might underflow to zero
+		float64 q = y / x;
+		if (q < 0) {
+			q = -satan(-q);
 		} else {
-			y = satan(y);
-			if (x < 0) {
-				y -= pi;
-			}
+			q = satan(q);
 		}
-
-		return y;
+		if (x < 0) {
+			if (y < 0) {
+				return q - pi;
+			}
+			return q + pi;
+		}
+		return q;
 	}
 
 
 	/// Returns the sine of the radian argument `x`.
+	// Special cases:
+	//  * sin(±0) = ±0
+	//  * sin(NaN) = NaN
+	//  * sin(±Inf) = NaN
 	static float64 sin(float64 x) {
 		static if (System.Compiler.preferNativeCalls && struct(float64.sin) != null) {
 			// use the native method if available
@@ -870,6 +1106,11 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 	}
 
 	/// Returns the inverse sine of the radian argument `x`.
+	// Special cases:
+	//  * asin(±0) = ±0
+	//  * asin(NaN) = NaN
+	//  * asin(x > 1) = NaN
+	//  * asin(x < -1) = NaN
 	static float64 asin(float64 x) {
 		static if (System.Compiler.preferNativeCalls && struct(float64.asin) != null) {
 			// use the native method if available
@@ -879,21 +1120,70 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 	}
 
 	/// Returns the hyperbolic sine of the radian argument `x`.
+	// Special cases:
+	//  * sinh(NaN) = NaN
+	//  * sinh(±Inf) = ±Inf
+	//  * sinh(±0) = ±0
 	static float64 sinh(float64 x) {
 		static if (System.Compiler.preferNativeCalls && struct(float64.sinh) != null) {
 			// use the native method if available
 			return float64.sinh(x);
 		}
 
-		if (x == 0) {
-			return 0;
+		// adapted from: https://github.com/golang/go/blob/master/src/math/sinh.go
+		// The coefficients are #2029 from Hart & Cheney. (20.36D)
+		enum: float64 {
+			P0: -0.6307673640497716991184787251e+6,
+			P1: -0.8991272022039509355398013511e+5,
+			P2: -0.2894211355989563807284660366e+4,
+			P3: -0.2630563213397497062819489e+2,
+			Q0: -0.6307673640497716991212077277e+6,
+			Q1: 0.1521517378790019070696485176e+5,
+			Q2: -0.173678953558233699533450911e+3,
 		}
-		return (exp(x) - exp(-x)) / 2;
+
+		float64 a = abs(x);
+		if (a <= 0.5) {
+			// there is no cancellation: sinh(±0) = ±0
+			float64 sq = x * x;
+			return (((P3 * sq + P2) * sq + P1) * sq + P0) * x / (((sq + Q2) * sq + Q1) * sq + Q0);
+		}
+		// sinh(±Inf) = ±Inf, sinh(NaN) = NaN
+		float64 ex = exp(a);
+		float64 result = (ex - 1 / ex) / 2;
+		if (x < 0) {
+			return -result;
+		}
+		return result;
 	}
 
 	/// Returns the inverse hyperbolic sine of the radian argument `x`.
+	// adapted from: https://github.com/golang/go/blob/master/src/math/asinh.go
+	// Special cases are:
+	//   * asinh(±0) = ±0
+	//   * asinh(±Inf) = ±Inf
+	//   * asinh(NaN) = NaN
 	static float64 asinh(float64 x) {
-		return ln(x + sqrt(x * x + 1));
+		if (x - x != 0 || x == 0) {
+			// infinity, nan, and zero, keeping its sign
+			return x;
+		}
+		float64 a = abs(x);
+		float64 result = a;
+		if (a > (1 << 28)) {
+			// x * x would overflow
+			result = ln(a) + ln2;
+		}
+		else if (a > 2) {
+			result = ln(2 * a + 1 / (sqrt(a * a + 1) + a));
+		}
+		else if (a >= 1. / (1 << 28)) {
+			result = ln1p(a + a * a / (1 + sqrt(1 + a * a)));
+		}
+		if (x < 0) {
+			return -result;
+		}
+		return result;
 	}
 
 
@@ -933,9 +1223,24 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 	}
 
 	/// Returns the inverse hyperbolic cosine of the radian argument `x`.
+	// adapted from: https://github.com/golang/go/blob/master/src/math/acosh.go
+	// Special cases are:
+	//   * acosh(+Inf) = +Inf
+	//   * acosh(x < 1) = NaN
+	//   * acosh(NaN) = NaN
 	static float64 acosh(float64 x) {
-		//return ln(x + sqrt((x - 1) / (x + 1)) * (x + 1));
-		return ln(x + sqrt(x * x - 1));
+		if (x != x || x < 1) {
+			return nan;
+		}
+		if (x >= (1 << 28)) {
+			// x * x would overflow
+			return ln(x) + ln2;
+		}
+		if (x > 2) {
+			return ln(2 * x - 1 / (x + sqrt(x * x - 1)));
+		}
+		float64 t = x - 1;
+		return ln1p(t + sqrt(2 * t + t * t));
 	}
 
 
@@ -976,18 +1281,48 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 			// use the native method if available
 			return float64.tanh(x);
 		}
-		return 1 - 2 / (exp(2 * x) + 1);
+		// Special cases are:
+		//   * tanh(±0) = ±0
+		//   * tanh(±Inf) = ±1
+		//   * tanh(NaN) = NaN
+		float64 a = abs(x);
+		if (a <= 0.5) {
+			// avoid cancellation near zero
+			return sinh(x) / cosh(x);
+		}
+		float64 result = 1 - 2 / (exp(2 * a) + 1);
+		if (x < 0) {
+			return -result;
+		}
+		return result;
 	}
 
 	/// Returns the inverse hyperbolic tangent of the radian argument `x`.
+	// adapted from: https://github.com/golang/go/blob/master/src/math/atanh.go
+	// Special cases are:
+	//   * atanh(±0) = ±0
+	//   * atanh(±1) = ±Inf
+	//   * atanh(x) = NaN if x < -1 or x > 1
+	//   * atanh(NaN) = NaN
 	static float64 atanh(float64 x) {
+		if (x == 0) {
+			// keep the sign of zero
+			return x;
+		}
+		if (x < 0) {
+			return -atanh(-x);
+		}
 		if (x >= 1) {
-			return inf;
+			if (x == 1) {
+				return inf;
+			}
+			return nan;
 		}
-		if (x <= -1) {
-			return -inf;
+		if (x < 0.5) {
+			float64 t = x + x;
+			return ln1p(t + t * x / (1 - x)) / 2;
 		}
-		return ln((1 + x) / (1 - x)) / 2;
+		return ln1p((x + x) / (1 - x)) / 2;
 	}
 
 
@@ -997,10 +1332,11 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 	}
 
 	/// Returns the inverse secant of the radian argument `x`.
+	// Special cases are:
+	//   * asec(±Inf) = Pi/2
+	//   * asec(x) = NaN if -1 < x < 1, including zero
+	//   * asec(NaN) = NaN
 	static float64 asec(float64 x) {
-		if (x == 0) {
-			return inf;
-		}
 		return acos(1 / x);
 	}
 
@@ -1014,10 +1350,14 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 		if (x == 0) {
 			return inf;
 		}
-		if (x == 1) {
-			return 0;
-		}
-		return ln((sqrt(1 - x * x) + 1) / x);
+		// Special cases are:
+		//   * asech(0) = +Inf
+		//   * asech(1) = 0
+		//   * asech(x) = NaN if x < 0 or x > 1
+		//   * asech(NaN) = NaN
+		// ln((1 + sqrt(1 - x * x)) / x) = ln1p((sqrt(1 - x * x) + 1 - x) / x), without cancellation near 1
+		float64 t = 1 - x;
+		return ln1p((sqrt(t * (1 + x)) + t) / x);
 	}
 
 
@@ -1027,10 +1367,11 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 	}
 
 	/// Returns the inverse cosecant of the radian argument `x`.
+	// Special cases are:
+	//   * acsc(±Inf) = ±0
+	//   * acsc(x) = NaN if -1 < x < 1, including zero
+	//   * acsc(NaN) = NaN
 	static float64 acsc(float64 x) {
-		if (x == 0) {
-			return inf;
-		}
 		return asin(1 / x);
 	}
 
@@ -1041,20 +1382,25 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 
 	/// Returns the inverse hyperbolic cosecant of the radian argument `x`.
 	static float64 acsch(float64 x) {
-		if (x == 0) {
-			return inf;
-		}
-		if (x < 0) {
-			return ln((1 - sqrt(1 + x * x)) / x);
-		}
-		return ln((1 + sqrt(1 + x * x)) / x);
+		// Special cases are:
+		//   * acsch(±0) = ±Inf
+		//   * acsch(±Inf) = ±0
+		//   * acsch(NaN) = NaN
+		return asinh(1 / x);
 	}
 
 
 	/// Returns the cotangent of the radian argument `x`.
 	static float64 cot(float64 x) {
+		// Special cases are:
+		//   * cot(±0) = ±Inf
+		//   * cot(±Inf) = NaN
+		//   * cot(NaN) = NaN
 		if (x == 0) {
-			return inf;
+			return 1 / x;
+		}
+		if (x - x != 0) {
+			return nan;
 		}
 		return tancot(x, 1);
 	}
@@ -1074,12 +1420,11 @@ static struct Float64 { // todo:  : static Arithmetic, static Comparable
 
 	/// Returns the inverse hyperbolic cotangent of the radian argument `x`.
 	static float64 acoth(float64 x) {
-		if (x == 1) {
-			return inf;
-		}
-		if (x == -1) {
-			return -inf;
-		}
-		return ln((x + 1) / (x - 1)) / 2;
+		// Special cases are:
+		//   * acoth(±1) = ±Inf
+		//   * acoth(±Inf) = ±0
+		//   * acoth(x) = NaN if -1 < x < 1
+		//   * acoth(NaN) = NaN
+		return atanh(1 / x);
 	}
 }

@@ -33,7 +33,7 @@ static struct Software {
 
 debug(typename.lookup(Software.ln).file());
 struct Test {
-	static float64 initError = float64.exp2(-100);	// 52 bits of mantissa
+	static float64 initError = float64.exp2(-64);	// 52 bits of mantissa
 	static float64 values![] = {
 		+Float64.nan,
 		+Float64.inf,
@@ -44,8 +44,8 @@ struct Test {
 		.5,
 		1e-50,
 		Float64.ulp(1),
-		+0,
-		-0,
+		+0.,
+		-0.,
 		-Float64.ulp(1),
 		-1e-50,
 		-.5,
@@ -185,6 +185,354 @@ for (int n = 0; n < tests.length; n += 1) {
 
 	debug("results", Test.normalize(&test));
 }
+
+// test the special values of the functions: undefined, infinite and zero arguments, poles and the limits of the domains
+// the expected values are the mathematically correct ones, the sign of the zero is checked too
+struct Special {
+	float64 x;
+	float64 abs; float64 floor; float64 ceil; float64 round;
+	float64 ln; float64 log2; float64 log10; float64 exp; float64 exp2; float64 sqrt;
+	float64 sin; float64 cos; float64 tan; float64 sec; float64 csc; float64 cot;
+	float64 asin; float64 acos; float64 atan; float64 asec; float64 acsc; float64 acot;
+	float64 sinh; float64 cosh; float64 tanh; float64 sech; float64 csch; float64 coth;
+	float64 asinh; float64 acosh; float64 atanh; float64 asech; float64 acsch; float64 acoth;
+
+	static int32 failures = 0;
+
+	static bool equals(float64 expected, float64 returned) {
+		if (expected != expected) {
+			return returned != returned;
+		}
+		if (expected == returned) {
+			// positive and negative zeros are equal, but they are different results
+			return expected != 0 || Float64.toBits(expected) == Float64.toBits(returned);
+		}
+		return Float64.abs(returned - expected) <= Float64.abs(expected) * 1e-13;
+	}
+
+	// checks the result of the software implementation, and the one used by default (which might be native)
+	static void check(char func[*], float64 x, float64 expected, float64 software, float64 standard) {
+		if (!equals(expected, software)) {
+			failures += 1;
+			error(func, x, expected, software);
+		}
+		if (!equals(expected, standard)) {
+			failures += 1;
+			error(func, x, expected, standard);
+		}
+	}
+
+	static void check(char func[*], float64 x, float64 y, float64 expected, float64 software, float64 standard) {
+		if (!equals(expected, software)) {
+			failures += 1;
+			error(func, x, y, expected, software);
+		}
+		if (!equals(expected, standard)) {
+			failures += 1;
+			error(func, x, y, expected, standard);
+		}
+	}
+}
+
+inline nan = Float64.nan;
+inline inf = Float64.inf;
+inline pi = Float64.pi;
+inline e = Float64.e;
+
+Special specials[] = {
+	{
+		x: nan,
+		abs: nan, floor: nan, ceil: nan, round: nan,
+		ln: nan, log2: nan, log10: nan, exp: nan, exp2: nan, sqrt: nan,
+		sin: nan, cos: nan, tan: nan, sec: nan, csc: nan, cot: nan,
+		asin: nan, acos: nan, atan: nan, asec: nan, acsc: nan, acot: nan,
+		sinh: nan, cosh: nan, tanh: nan, sech: nan, csch: nan, coth: nan,
+		asinh: nan, acosh: nan, atanh: nan, asech: nan, acsch: nan, acoth: nan,
+	},
+	{
+		x: inf,
+		abs: inf, floor: inf, ceil: inf, round: inf,
+		ln: inf, log2: inf, log10: inf, exp: inf, exp2: inf, sqrt: inf,
+		sin: nan, cos: nan, tan: nan, sec: nan, csc: nan, cot: nan,
+		asin: nan, acos: nan, atan: pi / 2, asec: pi / 2, acsc: 0, acot: 0,
+		sinh: inf, cosh: inf, tanh: 1, sech: 0, csch: 0, coth: 1,
+		asinh: inf, acosh: inf, atanh: nan, asech: nan, acsch: 0, acoth: 0,
+	},
+	{
+		x: -inf,
+		abs: inf, floor: -inf, ceil: -inf, round: -inf,
+		ln: nan, log2: nan, log10: nan, exp: 0, exp2: 0, sqrt: nan,
+		sin: nan, cos: nan, tan: nan, sec: nan, csc: nan, cot: nan,
+		asin: nan, acos: nan, atan: -pi / 2, asec: pi / 2, acsc: -0., acot: -0.,
+		sinh: -inf, cosh: inf, tanh: -1, sech: 0, csch: -0., coth: -1,
+		asinh: -inf, acosh: nan, atanh: nan, asech: nan, acsch: -0., acoth: -0.,
+	},
+	{
+		x: 0,
+		abs: 0, floor: 0, ceil: 0, round: 0,
+		ln: -inf, log2: -inf, log10: -inf, exp: 1, exp2: 1, sqrt: 0,
+		sin: 0, cos: 1, tan: 0, sec: 1, csc: inf, cot: inf,
+		asin: 0, acos: pi / 2, atan: 0, asec: nan, acsc: nan, acot: pi / 2,
+		sinh: 0, cosh: 1, tanh: 0, sech: 1, csch: inf, coth: inf,
+		asinh: 0, acosh: nan, atanh: 0, asech: inf, acsch: inf, acoth: nan,
+	},
+	{
+		x: -0.,
+		abs: 0, floor: -0., ceil: -0., round: -0.,
+		ln: -inf, log2: -inf, log10: -inf, exp: 1, exp2: 1, sqrt: -0.,
+		sin: -0., cos: 1, tan: -0., sec: 1, csc: -inf, cot: -inf,
+		asin: -0., acos: pi / 2, atan: -0., asec: nan, acsc: nan, acot: pi / 2,
+		sinh: -0., cosh: 1, tanh: -0., sech: 1, csch: -inf, coth: -inf,
+		asinh: -0., acosh: nan, atanh: -0., asech: inf, acsch: -inf, acoth: nan,
+	},
+	{
+		x: 1,
+		abs: 1, floor: 1, ceil: 1, round: 1,
+		ln: 0, log2: 0, log10: 0, exp: e, exp2: 2, sqrt: 1,
+		sin: 0.8414709848078965, cos: 0.5403023058681398, tan: 1.557407724654902, sec: 1.8508157176809255, csc: 1.1883951057781212, cot: 0.6420926159343308,
+		asin: pi / 2, acos: 0, atan: pi / 4, asec: 0, acsc: pi / 2, acot: pi / 4,
+		sinh: 1.1752011936438014, cosh: 1.5430806348152437, tanh: 0.7615941559557649, sech: 0.6480542736638855, csch: 0.8509181282393216, coth: 1.3130352854993315,
+		asinh: 0.881373587019543, acosh: 0, atanh: inf, asech: 0, acsch: 0.881373587019543, acoth: inf,
+	},
+	{
+		x: -1,
+		abs: 1, floor: -1, ceil: -1, round: -1,
+		ln: nan, log2: nan, log10: nan, exp: 1 / e, exp2: 0.5, sqrt: nan,
+		sin: -0.8414709848078965, cos: 0.5403023058681398, tan: -1.557407724654902, sec: 1.8508157176809255, csc: -1.1883951057781212, cot: -0.6420926159343308,
+		asin: -pi / 2, acos: pi, atan: -pi / 4, asec: pi, acsc: -pi / 2, acot: -pi / 4,
+		sinh: -1.1752011936438014, cosh: 1.5430806348152437, tanh: -0.7615941559557649, sech: 0.6480542736638855, csch: -0.8509181282393216, coth: -1.3130352854993315,
+		asinh: -0.881373587019543, acosh: nan, atanh: -inf, asech: nan, acsch: -0.881373587019543, acoth: -inf,
+	},
+	{
+		x: 0.5,
+		abs: 0.5, floor: 0, ceil: 1, round: 1,
+		ln: -0.6931471805599453, log2: -1, log10: -0.3010299956639812, exp: 1.6487212707001282, exp2: 1.4142135623730951, sqrt: 0.7071067811865476,
+		sin: 0.479425538604203, cos: 0.8775825618903728, tan: 0.5463024898437905, sec: 1.139493927324549, csc: 2.085829642933488, cot: 1.830487721712452,
+		asin: pi / 6, acos: pi / 3, atan: 0.46364760900080615, asec: nan, acsc: nan, acot: 1.1071487177940906,
+		sinh: 0.5210953054937474, cosh: 1.1276259652063807, tanh: 0.46211715726000974, sech: 0.886818883970074, csch: 1.9190347513349437, coth: 2.163953413738653,
+		asinh: 0.48121182505960347, acosh: nan, atanh: 0.5493061443340549, asech: 1.3169578969248166, acsch: 1.4436354751788103, acoth: nan,
+	},
+	{
+		x: -0.5,
+		abs: 0.5, floor: -1, ceil: -0., round: -0.,
+		ln: nan, log2: nan, log10: nan, exp: 0.6065306597126334, exp2: 0.7071067811865476, sqrt: nan,
+		sin: -0.479425538604203, cos: 0.8775825618903728, tan: -0.5463024898437905, sec: 1.139493927324549, csc: -2.085829642933488, cot: -1.830487721712452,
+		asin: -pi / 6, acos: 2.0943951023931957, atan: -0.46364760900080615, asec: nan, acsc: nan, acot: -1.1071487177940906,
+		sinh: -0.5210953054937474, cosh: 1.1276259652063807, tanh: -0.46211715726000974, sech: 0.886818883970074, csch: -1.9190347513349437, coth: -2.163953413738653,
+		asinh: -0.48121182505960347, acosh: nan, atanh: -0.5493061443340549, asech: nan, acsch: -1.4436354751788103, acoth: nan,
+	},
+	{
+		x: 2,
+		abs: 2, floor: 2, ceil: 2, round: 2,
+		ln: 0.6931471805599453, log2: 1, log10: 0.3010299956639812, exp: 7.38905609893065, exp2: 4, sqrt: 1.4142135623730951,
+		sin: 0.9092974268256817, cos: -0.4161468365471424, tan: -2.185039863261519, sec: -2.402997961722381, csc: 1.0997501702946164, cot: -0.45765755436028577,
+		asin: nan, acos: nan, atan: 1.1071487177940906, asec: pi / 3, acsc: pi / 6, acot: 0.46364760900080615,
+		sinh: 3.6268604078470186, cosh: 3.7621956910836314, tanh: 0.9640275800758169, sech: 0.2658022288340797, csch: 0.27572056477178325, coth: 1.0373147207275482,
+		asinh: 1.4436354751788103, acosh: 1.3169578969248166, atanh: nan, asech: nan, acsch: 0.48121182505960347, acoth: 0.5493061443340549,
+	},
+	{
+		x: -2,
+		abs: 2, floor: -2, ceil: -2, round: -2,
+		ln: nan, log2: nan, log10: nan, exp: 0.1353352832366127, exp2: 0.25, sqrt: nan,
+		sin: -0.9092974268256817, cos: -0.4161468365471424, tan: 2.185039863261519, sec: -2.402997961722381, csc: -1.0997501702946164, cot: 0.45765755436028577,
+		asin: nan, acos: nan, atan: -1.1071487177940906, asec: 2.0943951023931957, acsc: -pi / 6, acot: -0.46364760900080615,
+		sinh: -3.6268604078470186, cosh: 3.7621956910836314, tanh: -0.9640275800758169, sech: 0.2658022288340797, csch: -0.27572056477178325, coth: -1.0373147207275482,
+		asinh: -1.4436354751788103, acosh: nan, atanh: nan, asech: nan, acsch: -0.48121182505960347, acoth: -0.5493061443340549,
+	},
+};
+for (int i = 0; i < specials.length; i += 1) {
+	Special s& = specials[i];
+	float64 x = s.x;
+	Special.check("abs", x, s.abs, Software.Float64.abs(x), Float64.abs(x));
+	Special.check("floor", x, s.floor, Software.Float64.floor(x), Float64.floor(x));
+	Special.check("ceil", x, s.ceil, Software.Float64.ceil(x), Float64.ceil(x));
+	Special.check("round", x, s.round, Software.Float64.round(x), Float64.round(x));
+	Special.check("ln", x, s.ln, Software.Float64.ln(x), Float64.ln(x));
+	Special.check("log2", x, s.log2, Software.Float64.log2(x), Float64.log2(x));
+	Special.check("log10", x, s.log10, Software.Float64.log10(x), Float64.log10(x));
+	Special.check("exp", x, s.exp, Software.Float64.exp(x), Float64.exp(x));
+	Special.check("exp2", x, s.exp2, Software.Float64.exp2(x), Float64.exp2(x));
+	Special.check("sqrt", x, s.sqrt, Software.Float64.sqrt(x), Float64.sqrt(x));
+	Special.check("sin", x, s.sin, Software.Float64.sin(x), Float64.sin(x));
+	Special.check("cos", x, s.cos, Software.Float64.cos(x), Float64.cos(x));
+	Special.check("tan", x, s.tan, Software.Float64.tan(x), Float64.tan(x));
+	Special.check("sec", x, s.sec, Software.Float64.sec(x), Float64.sec(x));
+	Special.check("csc", x, s.csc, Software.Float64.csc(x), Float64.csc(x));
+	Special.check("cot", x, s.cot, Software.Float64.cot(x), Float64.cot(x));
+	Special.check("asin", x, s.asin, Software.Float64.asin(x), Float64.asin(x));
+	Special.check("acos", x, s.acos, Software.Float64.acos(x), Float64.acos(x));
+	Special.check("atan", x, s.atan, Software.Float64.atan(x), Float64.atan(x));
+	Special.check("asec", x, s.asec, Software.Float64.asec(x), Float64.asec(x));
+	Special.check("acsc", x, s.acsc, Software.Float64.acsc(x), Float64.acsc(x));
+	Special.check("acot", x, s.acot, Software.Float64.acot(x), Float64.acot(x));
+	Special.check("sinh", x, s.sinh, Software.Float64.sinh(x), Float64.sinh(x));
+	Special.check("cosh", x, s.cosh, Software.Float64.cosh(x), Float64.cosh(x));
+	Special.check("tanh", x, s.tanh, Software.Float64.tanh(x), Float64.tanh(x));
+	Special.check("sech", x, s.sech, Software.Float64.sech(x), Float64.sech(x));
+	Special.check("csch", x, s.csch, Software.Float64.csch(x), Float64.csch(x));
+	Special.check("coth", x, s.coth, Software.Float64.coth(x), Float64.coth(x));
+	Special.check("asinh", x, s.asinh, Software.Float64.asinh(x), Float64.asinh(x));
+	Special.check("acosh", x, s.acosh, Software.Float64.acosh(x), Float64.acosh(x));
+	Special.check("atanh", x, s.atanh, Software.Float64.atanh(x), Float64.atanh(x));
+	Special.check("asech", x, s.asech, Software.Float64.asech(x), Float64.asech(x));
+	Special.check("acsch", x, s.acsch, Software.Float64.acsch(x), Float64.acsch(x));
+	Special.check("acoth", x, s.acoth, Software.Float64.acoth(x), Float64.acoth(x));
+}
+
+// the software implementation must give the same results as the native one for every special value
+for (int i = 0; i < Test.values.length; i += 1) {
+	float64 x = Test.values[i];
+	Special.check("ln", x, float64.ln(x), Software.Float64.ln(x), Float64.ln(x));
+	Special.check("exp", x, float64.exp(x), Software.Float64.exp(x), Float64.exp(x));
+	Special.check("log2", x, float64.log2(x), Software.Float64.log2(x), Float64.log2(x));
+	Special.check("exp2", x, float64.exp2(x), Software.Float64.exp2(x), Float64.exp2(x));
+	Special.check("sqrt", x, float64.sqrt(x), Software.Float64.sqrt(x), Float64.sqrt(x));
+	Special.check("sin", x, float64.sin(x), Software.Float64.sin(x), Float64.sin(x));
+	Special.check("cos", x, float64.cos(x), Software.Float64.cos(x), Float64.cos(x));
+	Special.check("tan", x, float64.tan(x), Software.Float64.tan(x), Float64.tan(x));
+	Special.check("asin", x, float64.asin(x), Software.Float64.asin(x), Float64.asin(x));
+	Special.check("acos", x, float64.acos(x), Software.Float64.acos(x), Float64.acos(x));
+	Special.check("atan", x, float64.atan(x), Software.Float64.atan(x), Float64.atan(x));
+	Special.check("sinh", x, float64.sinh(x), Software.Float64.sinh(x), Float64.sinh(x));
+	Special.check("cosh", x, float64.cosh(x), Software.Float64.cosh(x), Float64.cosh(x));
+	Special.check("tanh", x, float64.tanh(x), Software.Float64.tanh(x), Float64.tanh(x));
+	for (int j = 0; j < Test.values.length; j += 1) {
+		float64 y = Test.values[j];
+		Special.check("pow", x, y, float64.pow(x, y), Software.Float64.pow(x, y), Float64.pow(x, y));
+		Special.check("atan2", x, y, float64.atan2(x, y), Software.Float64.atan2(x, y), Float64.atan2(x, y));
+	}
+}
+
+// rounding: halfway cases are rounded up, the sign of zero is kept, large values are not changed
+Special.check("round", 0.5, 1, Software.Float64.round(0.5), Float64.round(0.5));
+Special.check("round", 2.5, 3, Software.Float64.round(2.5), Float64.round(2.5));
+Special.check("round", -2.5, -2, Software.Float64.round(-2.5), Float64.round(-2.5));
+Special.check("round", -0.2, -0., Software.Float64.round(-0.2), Float64.round(-0.2));
+Special.check("round", 0.49999999999999994, 0, Software.Float64.round(0.49999999999999994), Float64.round(0.49999999999999994));
+Special.check("round", 4503599627370497., 4503599627370497., Software.Float64.round(4503599627370497.), Float64.round(4503599627370497.));
+Special.check("round", -4503599627370497., -4503599627370497., Software.Float64.round(-4503599627370497.), Float64.round(-4503599627370497.));
+Special.check("floor", -0.5, -1, Software.Float64.floor(-0.5), Float64.floor(-0.5));
+Special.check("floor", 1e300, 1e300, Software.Float64.floor(1e300), Float64.floor(1e300));
+Special.check("ceil", -0.5, -0., Software.Float64.ceil(-0.5), Float64.ceil(-0.5));
+Special.check("ceil", 0.5, 1, Software.Float64.ceil(0.5), Float64.ceil(0.5));
+Special.check("abs", -1e-320, 1e-320, Software.Float64.abs(-1e-320), Float64.abs(-1e-320));
+
+// logarithms and exponentials are exact for the powers of the base, and saturate at the limits
+for (int i = -1074; i < 1024; i += 1) {
+	float64 x = Float64.ldexp(1, i);
+	Special.check("log2", x, i, Software.Float64.log2(x), Float64.log2(x));
+	Special.check("exp2", i, x, Software.Float64.exp2(i), Float64.exp2(i));
+}
+float64 pow10 = 1;
+for (int i = 0; i <= 22; i += 1) {
+	// the powers of 10 are exact up to 22
+	Special.check("log10", pow10, i, Software.Float64.log10(pow10), Float64.log10(pow10));
+	Special.check("log10", 1 / pow10, -i, Software.Float64.log10(1 / pow10), Float64.log10(1 / pow10));
+	pow10 *= 10;
+}
+Special.check("log10", 1e100, 100, Software.Float64.log10(1e100), Float64.log10(1e100));
+Special.check("log10", 1e300, 300, Software.Float64.log10(1e300), Float64.log10(1e300));
+Special.check("log10", 1e-300, -300, Software.Float64.log10(1e-300), Float64.log10(1e-300));
+Special.check("exp2", 1024, inf, Software.Float64.exp2(1024), Float64.exp2(1024));
+Special.check("exp2", -1075, 0, Software.Float64.exp2(-1075), Float64.exp2(-1075));
+Special.check("exp", 1000, inf, Software.Float64.exp(1000), Float64.exp(1000));
+Special.check("exp", -1000, 0, Software.Float64.exp(-1000), Float64.exp(-1000));
+Special.check("log", 8, 2, 3, Software.Float64.log(8, 2), Float64.log(8, 2));
+Special.check("log", 0, 2, -inf, Software.Float64.log(0, 2), Float64.log(0, 2));
+Special.check("log", inf, 2, inf, Software.Float64.log(inf, 2), Float64.log(inf, 2));
+Special.check("log", 2, 1, inf, Software.Float64.log(2, 1), Float64.log(2, 1));
+Special.check("log", 1, 1, nan, Software.Float64.log(1, 1), Float64.log(1, 1));
+Special.check("log", -1, 2, nan, Software.Float64.log(-1, 2), Float64.log(-1, 2));
+Special.check("log", 2, -1, nan, Software.Float64.log(2, -1), Float64.log(2, -1));
+
+// circular functions of large arguments need the exact reduction of the argument
+Special.check("sin", 1e22, -0.8522008497671888, Software.Float64.sin(1e22), Float64.sin(1e22));
+Special.check("cos", 1e22, 0.523214785395139, Software.Float64.cos(1e22), Float64.cos(1e22));
+Special.check("tan", 1e22, -1.6287782256068988, Software.Float64.tan(1e22), Float64.tan(1e22));
+Special.check("cot", 1e22, -0.6139571270529419, Software.Float64.cot(1e22), Float64.cot(1e22));
+Special.check("sin", 1e300, -0.8178819121159085, Software.Float64.sin(1e300), Float64.sin(1e300));
+Special.check("cos", -1e300, -0.5753861119575491, Software.Float64.cos(-1e300), Float64.cos(-1e300));
+// the floating point value of pi is not exactly pi, so the results are not zero
+Special.check("sin", pi, 1.2246467991473532e-16, Software.Float64.sin(pi), Float64.sin(pi));
+Special.check("cos", pi / 2, 6.123233995736766e-17, Software.Float64.cos(pi / 2), Float64.cos(pi / 2));
+
+// values near zero and large values must not lose the precision, or overflow
+Special.check("sinh", 1e-10, 1e-10, Software.Float64.sinh(1e-10), Float64.sinh(1e-10));
+Special.check("tanh", -1e-10, -1e-10, Software.Float64.tanh(-1e-10), Float64.tanh(-1e-10));
+Special.check("asinh", 1e-10, 1e-10, Software.Float64.asinh(1e-10), Float64.asinh(1e-10));
+Special.check("atanh", -1e-10, -1e-10, Software.Float64.atanh(-1e-10), Float64.atanh(-1e-10));
+Special.check("asinh", -1e9, -21.416413017506354, Software.Float64.asinh(-1e9), Float64.asinh(-1e9));
+Special.check("asinh", 1e200, 461.2101657793691, Software.Float64.asinh(1e200), Float64.asinh(1e200));
+Special.check("acosh", 1e200, 461.2101657793691, Software.Float64.acosh(1e200), Float64.acosh(1e200));
+Special.check("acsch", -1e-9, -21.416413017506354, Software.Float64.acsch(-1e-9), Float64.acsch(-1e-9));
+Special.check("acoth", 1e17, 1e-17, Software.Float64.acoth(1e17), Float64.acoth(1e17));
+Special.check("atanh", 2, nan, Software.Float64.atanh(2), Float64.atanh(2));
+Special.check("atanh", -1e300, nan, Software.Float64.atanh(-1e300), Float64.atanh(-1e300));
+
+// decompose a value into integer and fractional parts
+static struct Modf {
+	static void check(float64 x, float64 fraction, float64 integer) {
+		float64 softInteger;
+		float64 softFraction = Software.Float64.modf(x, &softInteger);
+		float64 stdInteger;
+		float64 stdFraction = Float64.modf(x, &stdInteger);
+		Special.check("modf.fraction", x, fraction, softFraction, stdFraction);
+		Special.check("modf.integer", x, integer, softInteger, stdInteger);
+	}
+}
+Modf.check(nan, nan, nan);
+Modf.check(inf, 0, inf);
+Modf.check(-inf, -0., -inf);
+Modf.check(2.75, 0.75, 2);
+Modf.check(-2.75, -0.75, -2);
+Modf.check(0.25, 0.25, 0);
+Modf.check(-0.25, -0.25, -0.);
+
+// 32 bit floating point: rounding and the functions not forwarded to the 64 bit implementation
+static struct Special32 {
+	static void check(char func[*], float32 x, float32 expected, float32 returned) {
+		if (expected != expected) {
+			if (returned != returned) {
+				return;
+			}
+		}
+		else if (expected == returned) {
+			if (expected != 0 || Float32.toBits(expected) == Float32.toBits(returned)) {
+				return;
+			}
+		}
+		else if (Float32.abs(returned - expected) <= Float32.abs(expected) * 1e-6f) {
+			return;
+		}
+		Special.failures += 1;
+		error(func, x, expected, returned);
+	}
+}
+float32 values32[] = {Float32.nan, Float32.inf, -Float32.inf, 0f, -0f, 1f, -1f, 2.5f, -2.5f, 0.5f, -0.5f, -0.2f, 0.49999997f, 8388609f, -8388609f};
+float32 floor32[] = {Float32.nan, Float32.inf, -Float32.inf, 0f, -0f, 1f, -1f, 2f, -3f, 0f, -1f, -1f, 0f, 8388609f, -8388609f};
+float32 ceil32[] = {Float32.nan, Float32.inf, -Float32.inf, 0f, -0f, 1f, -1f, 3f, -2f, 1f, -0f, -0f, 1f, 8388609f, -8388609f};
+float32 round32[] = {Float32.nan, Float32.inf, -Float32.inf, 0f, -0f, 1f, -1f, 3f, -2f, 1f, -0f, -0f, 0f, 8388609f, -8388609f};
+float32 abs32[] = {Float32.nan, Float32.inf, Float32.inf, 0f, 0f, 1f, 1f, 2.5f, 2.5f, 0.5f, 0.5f, 0.2f, 0.49999997f, 8388609f, 8388609f};
+for (int i = 0; i < values32.length; i += 1) {
+	float32 x = values32[i];
+	Special32.check("Float32.floor", x, floor32[i], Float32.floor(x));
+	Special32.check("Float32.ceil", x, ceil32[i], Float32.ceil(x));
+	Special32.check("Float32.round", x, round32[i], Float32.round(x));
+	Special32.check("Float32.abs", x, abs32[i], Float32.abs(x));
+}
+Special32.check("Float32.asin", 2f, Float32.nan, Float32.asin(2f));
+Special32.check("Float32.acos", -2f, Float32.nan, Float32.acos(-2f));
+Special32.check("Float32.asin", 1f, Float32.pi / 2, Float32.asin(1f));
+Special32.check("Float32.acos", -1f, Float32.pi, Float32.acos(-1f));
+Special32.check("Float32.atan", Float32.inf, Float32.pi / 2, Float32.atan(Float32.inf));
+Special32.check("Float32.atan", -Float32.inf, -Float32.pi / 2, Float32.atan(-Float32.inf));
+Special32.check("Float32.sqrt", -1f, Float32.nan, Float32.sqrt(-1f));
+Special32.check("Float32.ln", 0f, -Float32.inf, Float32.ln(0f));
+Special32.check("Float32.exp", -Float32.inf, 0f, Float32.exp(-Float32.inf));
+Special32.check("Float32.sin", Float32.inf, Float32.nan, Float32.sin(Float32.inf));
+
+assert(Special.failures == 0, "special value tests failed", Special.failures);
+debug("special values", Special.failures);
 
 // test ulp of one
 static if (false) {

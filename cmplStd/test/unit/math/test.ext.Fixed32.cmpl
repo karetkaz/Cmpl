@@ -2,7 +2,7 @@
 
 // test the Fixed32 point public functions
 struct Test {
-//	static float64 failError = Float64.exp2(-8); // 8 bits of precision required
+//	static float64 failError = Float64.exp2(-9); // 9 bits of precision required
 	static float64 initErr! = Float64.exp2(-32);
 	static float64 values![] = {
 		+Float64.nan,
@@ -31,6 +31,13 @@ struct Test {
 		-float64(Fixed32.bits(Fixed32.nan - 1 >> 4)),
 //todo	-float64(Fixed32.bits(Fixed32.nan - 1)),
 		-Float64.inf,
+
+		// the largest and the smallest finite values
+		float64(Fixed32.bits(Fixed32.nan - 2)),
+		-float64(Fixed32.bits(Fixed32.nan - 2)),
+		// the limits of the domain of the inverse functions
+		2,
+		-2,
 	};
 
 	int32 steps = Int32.min(1 << 13, Fixed32.one);
@@ -133,17 +140,16 @@ struct Test {
 	static void assertEq(float64 expected, Fixed32 retFixed, float64 maxErr&, char func[*], variant details...) {
 		static float64 maxVal = float64(Fixed32.nan - 1) / Fixed32.one;
 
-		if (retFixed.isUndefined()) {
+		if (retFixed.isUndefined() && Fixed32(expected).isUndefined()) {
 			// expected is too big to represent or undefined
-			if (Fixed32(expected).isUndefined()) {
-				return;
-			}
+			return;
 		}
-		if (expected > maxVal && retFixed.bits() == Fixed32.nan - 1) {
+		// the largest value is infinity (if enabled), so the results rounded to it are saturated too
+		if (expected >= maxVal && retFixed.bits() == Fixed32.nan - 1) {
 			// abort("value overflow, but saturated", maxVal, expected, retFixed);
 			return;
 		}
-		if (expected < -maxVal && retFixed.bits() == Fixed32.nan + 1) {
+		if (expected <= -maxVal && retFixed.bits() == Fixed32.nan + 1) {
 			// abort("value overflow, but saturated", maxVal, expected, retFixed);
 			return;
 		}
@@ -167,101 +173,27 @@ struct Test {
 		}
 		static if (struct(failError) != null) {
 			struct NotExpectedResult {
-				float64 errorBits = -Float64.log2(diff);
+				float64 errorBits;
 				float64 returned;
 				float64 expected;
 				variant details[];
-//				Fixed32 retFixed = retFixed;
-//				Fixed32 expFixed = Fixed32(expected);
-//				float64 errorDigits = -Float64.log10(diff);
-//				float64 errorDelta = diff;
 			}
 			if (diff != diff || diff > failError) {
 				NotExpectedResult info = {
-					expected: expected;
-					returned: returned;
-					details: details;
+					errorBits: -Float64.log2(diff),
+					expected: expected,
+					returned: returned,
+					details: details,
 				};
-				error(func, info);
+				abort(func, info);
 			}
 		}
 	}
-}
-Test tests[] = {
-	{lo: 0, hi: 0, steps: 0},
-	{lo: 0, hi: 1},
-	{lo: 7, hi: 10},
-	{lo: 10, hi: 11},
-	{lo: 100, hi: 101},
-	{lo: -1, hi: 1},
-	{lo: -10, hi: 10},
-	{lo: -100, hi: 100},
-	{lo: -1000, hi: 1000},
-	{lo: -10000, hi: 10000},
-//	{lo: -Float64.pi, hi: Float64.pi, steps: 1 << 17},
-};
-for (int n = 0; n < tests.length; n += 1) {
-	Test test& = tests[n];
-	float64 scale = (test.hi - test.lo) / test.steps;
-	float64 translate = test.lo;
-	int32 steps = test.steps;
 
-	if (steps == 0) {
-		for (int i = 0; i < Test.values.length; i += 1) {
-			Fixed32 f = Fixed32(Test.values[i]);
-			float64 x = float64(f);
-			for (int j = 0; j < Test.values.length; j += 1) {
-				Fixed32 g = Fixed32(Test.values[j]);
-				float64 y = float64(g);
-
-				static if (struct(test.calcErr) != null) {
-					Test.assertEq(x + y, Fixed32.add(f, g), &test.calcErr, "add(x, y)", x, y, f, g);
-					Test.assertEq(x - y, Fixed32.sub(f, g), &test.calcErr, "sub(x, y)", x, y, f, g);
-					Test.assertEq(y - x, Fixed32.sub(g, f), &test.calcErr, "sub(y, x)", x, y, f, g);
-					Test.assertEq(x * y, Fixed32.mul(f, g), &test.calcErr, "mul(x, y)", x, y, f, g);
-					Test.assertEq(x / y, Fixed32.div(f, g), &test.calcErr, "div(x, y)", x, y, f, g);
-					Test.assertEq(y / x, Fixed32.div(g, f), &test.calcErr, "div(y, x)", x, y, f, g);
-				}
-				static if (struct(test.logErr) != null) {
-					Test.assertEq(Float64.log(x, y), Fixed32.log(f, g), &test.logErr, "log(x, y)", x, y, f, g);
-					Test.assertEq(Float64.log(y, x), Fixed32.log(g, f), &test.logErr, "log(y, x)", x, y, f, g);
-				}
-				static if (struct(test.powErr) != null) {
-					Test.assertEq(Float64.pow(x, y), Fixed32.pow(f, g), &test.powErr, "pow(x, y)", x, y, f, g);
-					Test.assertEq(Float64.pow(y, x), Fixed32.pow(g, f), &test.powErr, "pow(y, x)", x, y, f, g);
-				}
-			}
-		}
-		continue;
-	}
-	for (int i = 0; i < steps; i += 1) {
-		Fixed32 f = Fixed32(i * scale + translate);
-		float64 x = float64(f);
-
-		for (int j = 0; j < Test.values.length; j += 1) {
-			Fixed32 g = Fixed32(Test.values[j]);
-			float64 y = float64(g);
-
-			static if (struct(test.calcErr) != null) {
-				Test.assertEq(x + y, Fixed32.add(f, g), &test.calcErr, "add(x, y)", x, y, f, g);
-				Test.assertEq(x - y, Fixed32.sub(f, g), &test.calcErr, "sub(x, y)", x, y, f, g);
-				Test.assertEq(y - x, Fixed32.sub(g, f), &test.calcErr, "sub(y, x)", x, y, f, g);
-				Test.assertEq(x * y, Fixed32.mul(f, g), &test.calcErr, "mul(x, y)", x, y, f, g);
-				Test.assertEq(x / y, Fixed32.div(f, g), &test.calcErr, "div(x, y)", x, y, f, g);
-				Test.assertEq(y / x, Fixed32.div(g, f), &test.calcErr, "div(y, x)", x, y, f, g);
-			}
-			static if (struct(test.logErr) != null) {
-				Test.assertEq(Float64.log(x, y), Fixed32.log(f, g), &test.logErr, "log(x, y)", x, y, f, g);
-				Test.assertEq(Float64.log(y, x), Fixed32.log(g, f), &test.logErr, "log(y, x)", x, y, f, g);
-			}
-			static if (struct(test.powErr) != null) {
-				Test.assertEq(Float64.pow(x, y), Fixed32.pow(f, g), &test.powErr, "pow(x, y)", x, y, f, g);
-				Test.assertEq(Float64.pow(y, x), Fixed32.pow(g, f), &test.powErr, "pow(y, x)", x, y, f, g);
-			}
-		}
-
+	// test the functions with one argument, `x` is the value converted to fixed point
+	static void unary(Test test&, Fixed32 f, float64 x) {
 		static if (struct(test.castErr) != null) {
-			Test.assertEq(i * scale + translate, f, &test.castErr, "cast(x)", x, f);
+			Test.assertEq(x, f, &test.castErr, "cast(x)", x, f);
 		}
 		static if (struct(test.roundErr) != null) {
 			Test.assertEq(x % 1, Fixed32.fract(f), &test.roundErr, "fract(x)", x, f);
@@ -373,49 +305,158 @@ for (int n = 0; n < tests.length; n += 1) {
 			Test.assertEq(Float64.acoth(x), Fixed32.acoth(f), &test.acothErr, "acoth(x)", x, f);
 		}
 	}
+
+	static void binary(Test test&, Fixed32 f, Fixed32 g, float64 x, float64 y) {
+		static if (struct(test.calcErr) != null) {
+			Test.assertEq(x + y, Fixed32.add(f, g), &test.calcErr, "add(x, y)", x, y, f, g);
+			Test.assertEq(x - y, Fixed32.sub(f, g), &test.calcErr, "sub(x, y)", x, y, f, g);
+			Test.assertEq(y - x, Fixed32.sub(g, f), &test.calcErr, "sub(y, x)", x, y, f, g);
+			Test.assertEq(x * y, Fixed32.mul(f, g), &test.calcErr, "mul(x, y)", x, y, f, g);
+			Test.assertEq(x / y, Fixed32.div(f, g), &test.calcErr, "div(x, y)", x, y, f, g);
+			Test.assertEq(y / x, Fixed32.div(g, f), &test.calcErr, "div(y, x)", x, y, f, g);
+		}
+		static if (struct(test.logErr) != null) {
+			Test.assertEq(Float64.log(x, y), Fixed32.log(f, g), &test.logErr, "log(x, y)", x, y, f, g);
+			Test.assertEq(Float64.log(y, x), Fixed32.log(g, f), &test.logErr, "log(y, x)", x, y, f, g);
+		}
+		static if (struct(test.powErr) != null) {
+			Test.assertEq(Float64.pow(x, y), Fixed32.pow(f, g), &test.powErr, "pow(x, y)", x, y, f, g);
+			Test.assertEq(Float64.pow(y, x), Fixed32.pow(g, f), &test.powErr, "pow(y, x)", x, y, f, g);
+		}
+	}
+}
+Test tests[] = {
+	{lo: 0, hi: 0, steps: 0},
+	{lo: 0, hi: 1},
+	{lo: 7, hi: 10},
+	{lo: 10, hi: 11},
+	{lo: 100, hi: 101},
+	{lo: -1, hi: 1},
+	{lo: -10, hi: 10},
+	{lo: -100, hi: 100},
+	{lo: -1000, hi: 1000},
+	{lo: -10000, hi: 10000},
+	{lo: -Float64.pi, hi: Float64.pi, steps: 1 << 17},
+};
+inline "./test.Fixed32.cmpl";
+for (int n = 0; n < tests.length; n += 1) {
+	Test test& = tests[n];
+	float64 scale = (test.hi - test.lo) / test.steps;
+	float64 translate = test.lo;
+	int32 steps = test.steps;
+
+	if (steps == 0) {
+		for (int i = 0; i < Test.values.length; i += 1) {
+			float64 x = Test.values[i];
+			Fixed32 f = Fixed32(x);
+			test.unary(f, x);
+
+			for (int j = 0; j < Test.values.length; j += 1) {
+				float64 y = Test.values[j];
+				Fixed32 g = Fixed32(y);
+				test.binary(f, g, x, y);
+			}
+		}
+		debug("special values", Test.normalize(&test));
+		continue;
+	}
+	for (int i = 0; i < steps; i += 1) {
+		Fixed32 f = Fixed32(i * scale + translate);
+		float64 x = float64(f);
+
+		for (int j = 0; j < Test.values.length; j += 1) {
+			Fixed32 g = Fixed32(Test.values[j]);
+			float64 y = float64(g);
+
+			test.binary(f, g, x, y);
+		}
+
+		test.unary(f, x);
+	}
 	debug("test", Test.normalize(&test));
 }
 
 /* - expected output:
+test.ext.Fixed32.cmpl:360: debug: special values: Test({
+	steps: int32(0),
+	lo: float64(0.000000),
+	hi: float64(0.000000),
+	castErr: float64(21.549327),
+	calcErr: float64(13.851476),
+	roundErr: float64(21.549327),
+	log2Err: float64(21.339363),
+	lnErr: float64(21.005774),
+	logErr: float64(20.135986),
+	exp2Err: float64(18.964379),
+	expErr: float64(16.985307),
+	sqrtErr: float64(21.120957),
+	powErr: float64(9.911177),
+	radErr: float64(21.157878),
+	degErr: float64(15.678072),
+	sinErr: float64(21.057776),
+	cosErr: float64(21.000000),
+	tanErr: float64(20.806510),
+	asinErr: float64(21.603116),
+	acosErr: float64(20.575621),
+	atanErr: float64(20.404963),
+	sinhErr: float64(17.971528),
+	coshErr: float64(17.999219),
+	tanhErr: float64(21.499502),
+	asinhErr: float64(21.035109),
+	acoshErr: float64(21.172260),
+	atanhErr: float64(22.061293),
+	secErr: float64(17.200306),
+	cscErr: float64(-inf),
+	cotErr: float64(nan),
+	asecErr: float64(19.766905),
+	acscErr: float64(20.240950),
+	cothErr: float64(11.584963),
+	sechErr: float64(13.426950),
+	cschErr: float64(12.584963),
+	acotErr: float64(20.246318),
+	asechErr: float64(-inf),
+	acschErr: float64(-inf),
+	acothErr: float64(12.000000)
+})
 test.ext.Fixed32.cmpl:376: debug: test: Test({
 	steps: int32(8192),
 	lo: float64(0.000000),
 	hi: float64(1.000000),
 	castErr: float64(32.000000),
-	calcErr: float64(20.000199),
+	calcErr: float64(21.000000),
 	roundErr: float64(32.000000),
 	log2Err: float64(20.999894),
-	lnErr: float64(20.254280),
-	logErr: float64(0.324762),
+	lnErr: float64(20.984022),
+	logErr: float64(10.763059),
 	exp2Err: float64(21.000125),
-	expErr: float64(19.561217),
-	sqrtErr: float64(20.000560),
-	powErr: float64(3.944381),
+	expErr: float64(21.000169),
+	sqrtErr: float64(21.000342),
+	powErr: float64(9.893486),
 	radErr: float64(21.000040),
-	degErr: float64(20.000361),
-	sinErr: float64(20.997657),
-	cosErr: float64(20.997151),
-	tanErr: float64(20.001602),
-	asinErr: float64(18.821642),
-	acosErr: float64(18.625737),
-	atanErr: float64(19.544682),
-	sinhErr: float64(19.438266),
-	coshErr: float64(19.723739),
-	tanhErr: float64(19.216337),
-	asinhErr: float64(19.047880),
+	degErr: float64(20.994391),
+	sinErr: float64(20.997409),
+	cosErr: float64(20.998467),
+	tanErr: float64(21.000050),
+	asinErr: float64(20.998860),
+	acosErr: float64(19.481897),
+	atanErr: float64(20.195139),
+	sinhErr: float64(20.999970),
+	coshErr: float64(20.997854),
+	tanhErr: float64(21.000637),
+	asinhErr: float64(20.997220),
 	acoshErr: float64(32.000000),
-	atanhErr: float64(11.093237),
-	secErr: float64(18.675036),
+	atanhErr: float64(20.994123),
+	secErr: float64(18.930471),
 	cscErr: float64(8.726787),
-	cotErr: float64(7.727043),
+	cotErr: float64(-inf),
 	asecErr: float64(32.000000),
 	acscErr: float64(32.000000),
-	cothErr: float64(-1.358285),
-	sechErr: float64(19.507153),
-	cschErr: float64(nan),
-	acotErr: float64(nan),
-	asechErr: float64(nan),
-	acschErr: float64(nan),
+	cothErr: float64(8.061317),
+	sechErr: float64(20.012151),
+	cschErr: float64(-inf),
+	acotErr: float64(11.000928),
+	asechErr: float64(-inf),
+	acschErr: float64(-inf),
 	acothErr: float64(32.000000)
 })
 test.ext.Fixed32.cmpl:376: debug: test: Test({
@@ -423,163 +464,163 @@ test.ext.Fixed32.cmpl:376: debug: test: Test({
 	lo: float64(7.000000),
 	hi: float64(10.000000),
 	castErr: float64(32.000000),
-	calcErr: float64(20.000021),
+	calcErr: float64(21.000000),
 	roundErr: float64(32.000000),
 	log2Err: float64(20.999475),
-	lnErr: float64(20.249002),
-	logErr: float64(18.898051),
+	lnErr: float64(20.991743),
+	logErr: float64(20.997293),
 	exp2Err: float64(20.597312),
-	expErr: float64(10.581344),
-	sqrtErr: float64(20.000095),
-	powErr: float64(7.919356),
+	expErr: float64(20.068350),
+	sqrtErr: float64(21.000235),
+	powErr: float64(18.622603),
 	radErr: float64(21.000119),
-	degErr: float64(20.023864),
-	sinErr: float64(20.731832),
-	cosErr: float64(20.885332),
-	tanErr: float64(4.853757),
+	degErr: float64(20.938475),
+	sinErr: float64(20.815588),
+	cosErr: float64(20.883042),
+	tanErr: float64(19.423370),
 	asinErr: float64(32.000000),
 	acosErr: float64(32.000000),
-	atanErr: float64(19.459119),
-	sinhErr: float64(nan),
-	coshErr: float64(nan),
-	tanhErr: float64(19.197732),
-	asinhErr: float64(20.176865),
-	acoshErr: float64(20.188691),
+	atanErr: float64(19.786211),
+	sinhErr: float64(19.629690),
+	coshErr: float64(19.442157),
+	tanhErr: float64(21.000395),
+	asinhErr: float64(20.988780),
+	acoshErr: float64(20.988658),
 	atanhErr: float64(32.000000),
-	secErr: float64(0.578722),
-	cscErr: float64(4.091538),
-	cotErr: float64(-0.442357),
-	asecErr: float64(18.668034),
-	acscErr: float64(18.870196),
-	cothErr: float64(19.197729),
-	sechErr: float64(nan),
-	cschErr: float64(nan),
-	acotErr: float64(19.092377),
+	secErr: float64(0.578724),
+	cscErr: float64(4.091514),
+	cotErr: float64(4.083701),
+	asecErr: float64(19.164322),
+	acscErr: float64(20.016374),
+	cothErr: float64(21.000395),
+	sechErr: float64(11.000328),
+	cschErr: float64(11.000327),
+	acotErr: float64(19.811883),
 	asechErr: float64(32.000000),
-	acschErr: float64(19.179793),
-	acothErr: float64(19.657481)
+	acschErr: float64(20.025818),
+	acothErr: float64(20.074596)
 })
 test.ext.Fixed32.cmpl:376: debug: test: Test({
 	steps: int32(8192),
 	lo: float64(10.000000),
 	hi: float64(11.000000),
 	castErr: float64(32.000000),
-	calcErr: float64(20.000032),
+	calcErr: float64(21.000000),
 	roundErr: float64(32.000000),
 	log2Err: float64(21.000278),
-	lnErr: float64(20.257892),
-	logErr: float64(19.087526),
+	lnErr: float64(20.990998),
+	logErr: float64(20.998909),
 	exp2Err: float64(20.276419),
 	expErr: float64(32.000000),
-	sqrtErr: float64(20.000343),
-	powErr: float64(8.679825),
+	sqrtErr: float64(21.000069),
+	powErr: float64(18.056466),
 	radErr: float64(21.000200),
-	degErr: float64(20.035074),
-	sinErr: float64(20.745902),
-	cosErr: float64(20.873286),
-	tanErr: float64(3.655912),
+	degErr: float64(20.929019),
+	sinErr: float64(20.789951),
+	cosErr: float64(20.919088),
+	tanErr: float64(19.576574),
 	asinErr: float64(32.000000),
 	acosErr: float64(32.000000),
-	atanErr: float64(19.533822),
+	atanErr: float64(19.942743),
 	sinhErr: float64(32.000000),
 	coshErr: float64(32.000000),
 	tanhErr: float64(27.853901),
-	asinhErr: float64(20.216627),
-	acoshErr: float64(20.181517),
+	asinhErr: float64(20.987864),
+	acoshErr: float64(20.987399),
 	atanhErr: float64(32.000000),
 	secErr: float64(-0.103585),
-	cscErr: float64(18.740009),
-	cotErr: float64(10.046816),
-	asecErr: float64(18.718160),
-	acscErr: float64(18.928016),
+	cscErr: float64(18.950056),
+	cotErr: float64(11.095202),
+	asecErr: float64(19.283752),
+	acscErr: float64(20.003367),
 	cothErr: float64(27.853901),
-	sechErr: float64(nan),
-	cschErr: float64(nan),
-	acotErr: float64(19.064130),
+	sechErr: float64(13.426950),
+	cschErr: float64(13.426950),
+	acotErr: float64(19.951119),
 	asechErr: float64(32.000000),
-	acschErr: float64(19.194975),
-	acothErr: float64(19.602009)
+	acschErr: float64(20.050025),
+	acothErr: float64(20.084332)
 })
 test.ext.Fixed32.cmpl:376: debug: test: Test({
 	steps: int32(8192),
 	lo: float64(100.000000),
 	hi: float64(101.000000),
 	castErr: float64(32.000000),
-	calcErr: float64(20.000003),
+	calcErr: float64(21.000000),
 	roundErr: float64(32.000000),
 	log2Err: float64(21.000012),
-	lnErr: float64(20.238886),
-	logErr: float64(19.458049),
+	lnErr: float64(20.982316),
+	logErr: float64(20.996645),
 	exp2Err: float64(32.000000),
 	expErr: float64(32.000000),
-	sqrtErr: float64(20.000070),
-	powErr: float64(20.000070),
+	sqrtErr: float64(21.000120),
+	powErr: float64(20.999342),
 	radErr: float64(21.000110),
 	degErr: float64(32.000000),
 	sinErr: float64(20.978306),
 	cosErr: float64(20.994143),
-	tanErr: float64(19.987890),
+	tanErr: float64(20.998604),
 	asinErr: float64(32.000000),
 	acosErr: float64(32.000000),
-	atanErr: float64(20.561425),
+	atanErr: float64(20.267547),
 	sinhErr: float64(32.000000),
 	coshErr: float64(32.000000),
 	tanhErr: float64(32.000000),
-	asinhErr: float64(1.630656),
-	acoshErr: float64(1.630875),
+	asinhErr: float64(20.979156),
+	acoshErr: float64(20.978998),
 	atanhErr: float64(32.000000),
-	secErr: float64(19.308478),
+	secErr: float64(19.853921),
 	cscErr: float64(2.140758),
-	cotErr: float64(-1.670768),
-	asecErr: float64(18.891366),
-	acscErr: float64(19.130327),
+	cotErr: float64(2.142443),
+	asecErr: float64(19.274918),
+	acscErr: float64(20.569416),
 	cothErr: float64(32.000000),
-	sechErr: float64(nan),
-	cschErr: float64(nan),
-	acotErr: float64(19.268734),
+	sechErr: float64(32.000000),
+	cschErr: float64(32.000000),
+	acotErr: float64(20.238551),
 	asechErr: float64(32.000000),
-	acschErr: float64(0.338515),
-	acothErr: float64(19.549045)
+	acschErr: float64(-inf),
+	acothErr: float64(20.018476)
 })
 test.ext.Fixed32.cmpl:376: debug: test: Test({
 	steps: int32(8192),
 	lo: float64(-1.000000),
 	hi: float64(1.000000),
 	castErr: float64(32.000000),
-	calcErr: float64(20.000296),
+	calcErr: float64(21.000000),
 	roundErr: float64(32.000000),
 	log2Err: float64(20.999894),
-	lnErr: float64(20.254280),
-	logErr: float64(0.842421),
+	lnErr: float64(20.986159),
+	logErr: float64(11.526866),
 	exp2Err: float64(21.000039),
-	expErr: float64(19.561217),
-	sqrtErr: float64(20.000860),
-	powErr: float64(2.681931),
+	expErr: float64(21.000438),
+	sqrtErr: float64(21.000342),
+	powErr: float64(9.893486),
 	radErr: float64(21.000517),
-	degErr: float64(20.000722),
+	degErr: float64(20.995110),
 	sinErr: float64(20.989050),
 	cosErr: float64(20.998467),
-	tanErr: float64(19.994661),
-	asinErr: float64(18.821642),
-	acosErr: float64(18.625737),
-	atanErr: float64(19.541413),
-	sinhErr: float64(19.438266),
-	coshErr: float64(19.738017),
-	tanhErr: float64(19.216337),
-	asinhErr: float64(18.443702),
+	tanErr: float64(21.000193),
+	asinErr: float64(20.998860),
+	acosErr: float64(19.481897),
+	atanErr: float64(20.197728),
+	sinhErr: float64(20.999990),
+	coshErr: float64(20.999725),
+	tanhErr: float64(21.000759),
+	asinhErr: float64(20.999136),
 	acoshErr: float64(32.000000),
-	atanhErr: float64(11.193306),
-	secErr: float64(18.675036),
-	cscErr: float64(8.705379),
-	cotErr: float64(-0.832152),
-	asecErr: float64(20.603116),
+	atanhErr: float64(20.994123),
+	secErr: float64(18.930471),
+	cscErr: float64(8.704805),
+	cotErr: float64(-inf),
+	asecErr: float64(21.549327),
 	acscErr: float64(21.603116),
-	cothErr: float64(-0.000940),
-	sechErr: float64(19.507153),
-	cschErr: float64(nan),
-	acotErr: float64(nan),
-	asechErr: float64(nan),
-	acschErr: float64(nan),
+	cothErr: float64(8.061317),
+	sechErr: float64(20.058071),
+	cschErr: float64(-inf),
+	acotErr: float64(11.000928),
+	asechErr: float64(-inf),
+	acschErr: float64(-inf),
 	acothErr: float64(32.000000)
 })
 test.ext.Fixed32.cmpl:376: debug: test: Test({
@@ -587,163 +628,204 @@ test.ext.Fixed32.cmpl:376: debug: test: Test({
 	lo: float64(-10.000000),
 	hi: float64(10.000000),
 	castErr: float64(32.000000),
-	calcErr: float64(20.000018),
+	calcErr: float64(21.000000),
 	roundErr: float64(32.000000),
 	log2Err: float64(20.999894),
-	lnErr: float64(20.267412),
-	logErr: float64(1.649395),
+	lnErr: float64(20.995282),
+	logErr: float64(12.545059),
 	exp2Err: float64(20.637263),
-	expErr: float64(10.636561),
-	sqrtErr: float64(20.000453),
-	powErr: float64(3.356466),
+	expErr: float64(20.244540),
+	sqrtErr: float64(21.000258),
+	powErr: float64(10.897903),
 	radErr: float64(21.000120),
-	degErr: float64(20.006564),
-	sinErr: float64(20.747134),
-	cosErr: float64(20.916169),
-	tanErr: float64(6.107017),
-	asinErr: float64(18.884716),
-	acosErr: float64(18.680647),
-	atanErr: float64(19.123836),
-	sinhErr: float64(nan),
-	coshErr: float64(nan),
-	tanhErr: float64(19.006124),
-	asinhErr: float64(15.685598),
-	acoshErr: float64(19.191781),
-	atanhErr: float64(11.417323),
-	secErr: float64(1.590165),
+	degErr: float64(20.945509),
+	sinErr: float64(20.852055),
+	cosErr: float64(20.957615),
+	tanErr: float64(20.639505),
+	asinErr: float64(21.011879),
+	acosErr: float64(19.616870),
+	atanErr: float64(19.617876),
+	sinhErr: float64(19.736396),
+	coshErr: float64(19.763154),
+	tanhErr: float64(21.000309),
+	asinhErr: float64(20.989391),
+	acoshErr: float64(20.990529),
+	atanhErr: float64(20.999365),
+	secErr: float64(1.590161),
 	cscErr: float64(-0.399357),
 	cotErr: float64(-0.399629),
-	asecErr: float64(15.504776),
-	acscErr: float64(15.525988),
-	cothErr: float64(4.703495),
-	sechErr: float64(nan),
-	cschErr: float64(nan),
-	acotErr: float64(18.885863),
-	asechErr: float64(19.344248),
-	acschErr: float64(19.294601),
-	acothErr: float64(10.413491)
+	asecErr: float64(18.205818),
+	acscErr: float64(18.515938),
+	cothErr: float64(8.262875),
+	sechErr: float64(11.000151),
+	cschErr: float64(8.941077),
+	acotErr: float64(19.664438),
+	asechErr: float64(19.429191),
+	acschErr: float64(20.084360),
+	acothErr: float64(-inf)
 })
 test.ext.Fixed32.cmpl:376: debug: test: Test({
 	steps: int32(8192),
 	lo: float64(-100.000000),
 	hi: float64(100.000000),
 	castErr: float64(32.000000),
-	calcErr: float64(20.000023),
+	calcErr: float64(21.000000),
 	roundErr: float64(32.000000),
 	log2Err: float64(20.999894),
-	lnErr: float64(20.247198),
-	logErr: float64(1.649395),
-	exp2Err: float64(20.019531),
-	expErr: float64(12.098503),
-	sqrtErr: float64(20.001133),
-	powErr: float64(3.356466),
+	lnErr: float64(20.983149),
+	logErr: float64(12.545059),
+	exp2Err: float64(20.781547),
+	expErr: float64(20.417844),
+	sqrtErr: float64(21.000239),
+	powErr: float64(15.300262),
 	radErr: float64(21.000428),
-	degErr: float64(20.033122),
-	sinErr: float64(20.694076),
-	cosErr: float64(20.853102),
-	tanErr: float64(4.850032),
-	asinErr: float64(19.097451),
-	acosErr: float64(18.863460),
-	atanErr: float64(19.298255),
-	sinhErr: float64(nan),
-	coshErr: float64(nan),
-	tanhErr: float64(19.006124),
-	asinhErr: float64(nan),
-	acoshErr: float64(1.645087),
-	atanhErr: float64(15.115825),
+	degErr: float64(20.827988),
+	sinErr: float64(20.803417),
+	cosErr: float64(20.929145),
+	tanErr: float64(20.558809),
+	asinErr: float64(21.020981),
+	acosErr: float64(19.872661),
+	atanErr: float64(19.679247),
+	sinhErr: float64(20.114404),
+	coshErr: float64(19.803758),
+	tanhErr: float64(21.002935),
+	asinhErr: float64(20.980087),
+	acoshErr: float64(20.981124),
+	atanhErr: float64(21.072681),
 	secErr: float64(0.117200),
 	cscErr: float64(0.355047),
-	cotErr: float64(-0.045385),
-	asecErr: float64(15.504776),
-	acscErr: float64(15.525988),
-	cothErr: float64(9.415934),
-	sechErr: float64(nan),
-	cschErr: float64(nan),
-	acotErr: float64(19.032362),
-	asechErr: float64(19.645004),
-	acschErr: float64(0.356599),
-	acothErr: float64(10.413491)
+	cotErr: float64(0.354376),
+	asecErr: float64(19.129137),
+	acscErr: float64(19.341111),
+	cothErr: float64(12.804599),
+	sechErr: float64(11.010718),
+	cschErr: float64(10.417689),
+	acotErr: float64(19.758856),
+	asechErr: float64(20.257397),
+	acschErr: float64(-inf),
+	acothErr: float64(-inf)
 })
 test.ext.Fixed32.cmpl:376: debug: test: Test({
 	steps: int32(8192),
 	lo: float64(-1000.000000),
 	hi: float64(1000.000000),
 	castErr: float64(32.000000),
-	calcErr: float64(20.000023),
+	calcErr: float64(21.000000),
 	roundErr: float64(32.000000),
 	log2Err: float64(20.999894),
-	lnErr: float64(20.285328),
-	logErr: float64(8.110392),
-	exp2Err: float64(20.019531),
-	expErr: float64(12.293231),
-	sqrtErr: float64(20.000309),
-	powErr: float64(8.075305),
+	lnErr: float64(20.974844),
+	logErr: float64(17.350582),
+	exp2Err: float64(20.798975),
+	expErr: float64(20.417844),
+	sqrtErr: float64(21.000282),
+	powErr: float64(17.537356),
 	radErr: float64(21.001460),
-	degErr: float64(20.172273),
-	sinErr: float64(20.730760),
-	cosErr: float64(20.844825),
-	tanErr: float64(6.090203),
-	asinErr: float64(19.490246),
-	acosErr: float64(19.190197),
-	atanErr: float64(19.260748),
-	sinhErr: float64(nan),
-	coshErr: float64(nan),
-	tanhErr: float64(19.428788),
-	asinhErr: float64(nan),
-	acoshErr: float64(0.623986),
-	atanhErr: float64(15.115825),
-	secErr: float64(0.831273),
+	degErr: float64(21.075873),
+	sinErr: float64(20.803417),
+	cosErr: float64(20.911103),
+	tanErr: float64(20.419996),
+	asinErr: float64(21.238520),
+	acosErr: float64(20.896390),
+	atanErr: float64(19.910981),
+	sinhErr: float64(20.573291),
+	coshErr: float64(20.112888),
+	tanhErr: float64(21.041652),
+	asinhErr: float64(20.972395),
+	acoshErr: float64(20.971499),
+	atanhErr: float64(21.093372),
+	secErr: float64(0.831270),
 	cscErr: float64(1.298156),
-	cotErr: float64(-1.743189),
-	asecErr: float64(18.785545),
-	acscErr: float64(19.006242),
+	cotErr: float64(1.299051),
+	asecErr: float64(19.325839),
+	acscErr: float64(20.027157),
 	cothErr: float64(18.654367),
-	sechErr: float64(nan),
-	cschErr: float64(nan),
-	acotErr: float64(19.001100),
-	asechErr: float64(20.338016),
-	acschErr: float64(-1.620400),
-	acothErr: float64(19.561459)
+	sechErr: float64(11.327716),
+	cschErr: float64(11.327716),
+	acotErr: float64(20.055002),
+	asechErr: float64(21.023498),
+	acschErr: float64(-inf),
+	acothErr: float64(19.997267)
 })
 test.ext.Fixed32.cmpl:376: debug: test: Test({
 	steps: int32(8192),
 	lo: float64(-10000.000000),
 	hi: float64(10000.000000),
 	castErr: float64(32.000000),
-	calcErr: float64(20.000073),
+	calcErr: float64(21.000000),
 	roundErr: float64(32.000000),
 	log2Err: float64(21.001803),
-	lnErr: float64(20.319421),
-	logErr: float64(18.316223),
+	lnErr: float64(20.971329),
+	logErr: float64(20.994336),
 	exp2Err: float64(21.049893),
-	expErr: float64(13.504122),
-	sqrtErr: float64(20.007820),
-	powErr: float64(8.595901),
+	expErr: float64(20.417844),
+	sqrtErr: float64(21.001709),
+	powErr: float64(19.416682),
 	radErr: float64(21.000265),
-	degErr: float64(20.193577),
-	sinErr: float64(20.787195),
-	cosErr: float64(20.770428),
-	tanErr: float64(3.938564),
+	degErr: float64(21.104411),
+	sinErr: float64(20.824556),
+	cosErr: float64(20.768630),
+	tanErr: float64(19.923337),
 	asinErr: float64(32.000000),
 	acosErr: float64(21.603116),
-	atanErr: float64(19.261141),
-	sinhErr: float64(14.497672),
-	coshErr: float64(14.510600),
-	tanhErr: float64(nan),
-	asinhErr: float64(nan),
-	acoshErr: float64(nan),
+	atanErr: float64(20.077817),
+	sinhErr: float64(20.573291),
+	coshErr: float64(21.153775),
+	tanhErr: float64(21.512472),
+	asinhErr: float64(20.969591),
+	acoshErr: float64(20.973103),
 	atanhErr: float64(32.000000),
-	secErr: float64(1.618449),
+	secErr: float64(1.618445),
 	cscErr: float64(3.873963),
-	cotErr: float64(nan),
-	asecErr: float64(18.785545),
-	acscErr: float64(19.006242),
-	cothErr: float64(nan),
-	sechErr: float64(nan),
-	cschErr: float64(nan),
-	acotErr: float64(19.001428),
+	cotErr: float64(3.847534),
+	asecErr: float64(19.545227),
+	acscErr: float64(20.233929),
+	cothErr: float64(21.408396),
+	sechErr: float64(13.088819),
+	cschErr: float64(13.088819),
+	acotErr: float64(20.074097),
 	asechErr: float64(32.000000),
-	acschErr: float64(-1.922178),
-	acothErr: float64(19.644880)
+	acschErr: float64(-inf),
+	acothErr: float64(20.057571)
+})
+test.ext.Fixed32.cmpl:376: debug: test: Test({
+	steps: int32(131072),
+	lo: float64(-3.141593),
+	hi: float64(3.141593),
+	castErr: float64(32.000000),
+	calcErr: float64(21.000000),
+	roundErr: float64(32.000000),
+	log2Err: float64(20.999205),
+	lnErr: float64(20.983952),
+	logErr: float64(9.732993),
+	exp2Err: float64(20.996332),
+	expErr: float64(20.989889),
+	sqrtErr: float64(21.000016),
+	powErr: float64(9.566448),
+	radErr: float64(21.000024),
+	degErr: float64(20.979843),
+	sinErr: float64(20.771889),
+	cosErr: float64(20.891185),
+	tanErr: float64(19.052759),
+	asinErr: float64(20.997962),
+	acosErr: float64(19.450452),
+	atanErr: float64(19.665939),
+	sinhErr: float64(20.986170),
+	coshErr: float64(20.985899),
+	tanhErr: float64(20.999550),
+	asinhErr: float64(20.991899),
+	acoshErr: float64(20.992490),
+	atanhErr: float64(20.991983),
+	secErr: float64(-0.175584),
+	cscErr: float64(-0.229401),
+	cotErr: float64(nan),
+	asecErr: float64(16.294958),
+	acscErr: float64(16.258997),
+	cothErr: float64(8.057186),
+	sechErr: float64(20.033033),
+	cschErr: float64(8.723807),
+	acotErr: float64(11.026530),
+	asechErr: float64(-inf),
+	acschErr: float64(-inf),
+	acothErr: float64(-inf)
 })
 */

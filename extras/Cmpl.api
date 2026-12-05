@@ -720,6 +720,7 @@ Uint64.max(a: Uint64, b: Uint64): Uint64 # Returns the greater of two values
 Uint64.clamp(value: Uint64, lo: Uint64, hi: Uint64): Uint64 # Returns the `value` clamped between the provided `lo` and `hi`
 Uint64.compare(x: Uint64, y: Uint64): int32 # Compare: returns 0 if equal, positive if x > y, negative if x < y
 Uint64.reverseBytes(x: uint64): uint64 # todo: deprecated method, use the called one
+Uint64.scanReverse(x: uint64): int32 # todo: deprecated method, use the called one
 Uint64.zeroExtend(value: uint64, offs: int32, size: int32): uint64 # Extracts and zero-extends a bit field from a value
 Int64 # 64-bit signed integer
 Int64.value
@@ -802,6 +803,7 @@ Float64.frexp(f: float64, exp: int32): float64 # Frexp breaks f into a normalize
 Float64.ldexp(f: float64, exp: int32): float64 # Ldexp is the inverse of Frexp, it returns $ frac \times 2 ^ {exp} $.
 Float64.ln(x: float64): float64 # Returns the natural logarithm of the argument `x`.
 Float64.exp(x: float64): float64 # Returns the base-e exponential: $ e^x $.
+Float64.ln1p(x: float64): float64
 Float64.log2(x: float64): float64 # Returns the base-2 logarithm of the argument `x`.
 Float64.exp2(x: float64): float64 # Returns the base-2 exponential of the argument `x`.
 Float64.log10(x: float64): float64 # Returns the base-10 logarithm of the argument `x`.
@@ -810,6 +812,7 @@ Float64.sqrt(x: float64): float64 # Returns the square root of the parameter `x`
 Float64.pow(x: float64, y: float64): float64 # Returns `x` raised to the power of `y`: $ x^y $.
 Float64.radians(degrees: float64): float64 # Converts the input to radians from degrees.
 Float64.degrees(radians: float64): float64 # Converts the input to degrees from radians.
+Float64.reduce(x: float64, fraction: float64, complement: float64): int32
 Float64.sincos(x: float64, quad: int32): float64
 Float64.tancot(x: float64, flag: int32): float64
 Float64.atan2(y: float64, x: float64): float64 # Returns the inverse tangent of `y / x`.
@@ -874,14 +877,22 @@ Int
 Fixed32 # A 32 bit fixed-point type, with `precision` bits used for fractional part, the rest for integer part
 Fixed32.bits
 Fixed32.precision
+Fixed32.useRounding
 Fixed32.one
 Fixed32.half
 Fixed32.mask
 Fixed32.nan
+Fixed32.inf
 Fixed32.bits(bits: int32): Fixed32 # return the fixed point value of the given raw bits
 Fixed32.bits(value: Fixed32): int32 # return the internal raw value of the fixed point value
 Fixed32.overflow(result: int64, message: char[*], args: variant[]): Fixed32
+Fixed32.divRound(n: int64, d: int64): int64
 Fixed32.isUndefined(x: Fixed32): bool # Determines whether the given fixed point value is undefined
+Fixed32.isInfinity(x: Fixed32): bool # Determines whether the given fixed point value is positive or negative infinity
+Fixed32.isPosInf(x: Fixed32): bool # Determines whether the given fixed point value is positive infinity
+Fixed32.isNegInf(x: Fixed32): bool # Determines whether the given fixed point value is negative infinity
+Fixed32.isFinite(x: Fixed32): bool # Determines whether the given fixed point value is a finite value
+Fixed32.compare(x: Fixed32, y: Fixed32): int32 # Compares two fixed point numbers: returns `-1` if `x` is less than `y`, `1` if greater, `0` if equal
 Fixed32.neg(x: Fixed32): Fixed32 # Computes the negated value of the given number
 Fixed32.add(x: Fixed32, y: Fixed32): Fixed32 # Adds the two fixed point numbers
 Fixed32.sub(x: Fixed32, y: Fixed32): Fixed32 # Subtract one from another fixed point number
@@ -889,7 +900,6 @@ Fixed32.mul(x: Fixed32, y: Fixed32): Fixed32 # Multiply two fixed-point numbers
 Fixed32.div(x: Fixed32, y: Fixed32): Fixed32 # Divide one fixed-point number with another one
 Fixed32.rem(x: Fixed32, y: Fixed32): Fixed32 # Returns the remainder of the division of `x` by `y`
 Fixed32.inv(x: Fixed32): Fixed32 # Compute the reciprocal of x: (1 / x)
-Fixed32.cmp(x: Fixed32, y: Fixed32): int32 # Compares two fixed point numbers: returns `-1` if `x` is less than `y`, `1` if greater, `0` if equal
 Fixed32.add(x: Fixed32, y: int32): Fixed32
 Fixed32.mul(x: Fixed32, y: int32): Fixed32
 Fixed32.div(x: Fixed32, y: int32): Fixed32
@@ -900,17 +910,27 @@ Fixed32.fract(x: Fixed32): Fixed32 # Returns the fractional part of the fixed po
 Fixed32.floor(x: Fixed32): Fixed32 # Computes the largest integer that is less than or equal to `x`
 Fixed32.ceil(x: Fixed32): Fixed32 # Computes the smallest integer that is greater than or equal to `x`
 Fixed32.round(x: Fixed32): Fixed32 # Computes the nearest integer to `x`
-Fixed32.lutInterpolation
+Fixed32.lutSampling
 Fixed32.l2e_30u
 Fixed32.l2t_30u
 Fixed32.ln2_30u
 Fixed32.lg2_30u
+Fixed32.intRange
+Fixed32.log_underflow
+Fixed32.mulLog2e_31(x: int64): int64
 Fixed32.mul_30u(x: int32, y: uint32): int32
 Fixed32.mul_30u(x: Fixed32, y: uint32): Fixed32
+Fixed32.coef_30(value: float64): float64
+Fixed32.poly_30(x: int64, polynomial: int32[]): int64
+Fixed32.log2Q31(x: uint32): uint32
+Fixed32.lnQ30(v: int64, q: int32): int64
+Fixed32.sqrtQ30(x: int64): int64
+Fixed32.exp2Q32(x: uint32): uint32
+Fixed32.exp2Q32(i: int64, f: uint32): Fixed32
 Fixed32.log2(x: Fixed32): Fixed32 # Returns the binary logarithm of the argument `x`
-Fixed32.exp2(x: Fixed32): Fixed32 # Returns the base-2 exponential of the argument `x`
 Fixed32.ln(x: Fixed32): Fixed32 # Returns the natural logarithm of the argument `x`
-Fixed32.log(x: Fixed32, y: Fixed32): Fixed32 # Returns the logarithm of the argument `x` to the base `y`
+Fixed32.log(b: Fixed32, a: Fixed32): Fixed32 # Returns the logarithm of the argument `b` to the base `a`
+Fixed32.exp2(x: Fixed32): Fixed32 # Returns the base-2 exponential of the argument `x`
 Fixed32.exp(x: Fixed32): Fixed32 # Returns the base-e exponential: $ e^x $
 Fixed32.sqrt(x: Fixed32): Fixed32 # Returns the square root of the parameter `x`: $\sqrt{x}$
 Fixed32.pow(x: Fixed32, y: Fixed32): Fixed32 # Returns `x` raised to the power of `y`: $ x^y $
@@ -918,21 +938,22 @@ Fixed32.mpi_29
 Fixed32.pi
 Fixed32.twoPi
 Fixed32.halfPi
-Fixed32.poly_30(x: int64, polynomial: int32[]): int64
 Fixed32.degrees(radians: Fixed32): Fixed32 # Converts the input to degrees from radians: $radians * 180 / pi$
 Fixed32.radians(degrees: Fixed32): Fixed32 # Converts the input to radians from degrees: $degrees * pi / 180$
 Fixed32.sin(x: Fixed32): Fixed32 # Returns the sine of the radian argument `x`
-Fixed32.asin(x: Fixed32): Fixed32 # Returns the inverse sine of the radian argument `x`
-Fixed32.sinh(x: Fixed32): Fixed32 # Returns the hyperbolic sine of the radian argument `x`
-Fixed32.asinh(x: Fixed32): Fixed32 # Returns the inverse hyperbolic sine of the radian argument `x`
 Fixed32.cos(x: Fixed32): Fixed32 # Returns the cosine of the radian argument `x`
-Fixed32.acos(x: Fixed32): Fixed32 # Returns the inverse cosine of the radian argument `x`
-Fixed32.cosh(x: Fixed32): Fixed32 # Returns the hyperbolic cosine of the radian argument `x`
-Fixed32.acosh(x: Fixed32): Fixed32 # Returns the inverse hyperbolic cosine of the radian argument `x`
 Fixed32.tan(x: Fixed32): Fixed32 # Returns the tangent of the radian argument `x`
+Fixed32.asin(x: Fixed32): Fixed32 # Returns the inverse sine of the radian argument `x`
+Fixed32.acos(x: Fixed32): Fixed32 # Returns the inverse cosine of the radian argument `x`
 Fixed32.atan(x: Fixed32): Fixed32 # Returns the inverse tangent of the radian argument `x`
+Fixed32.expHalf_30(x: Fixed32, sign: int32): int64
+Fixed32.sinh(x: Fixed32): Fixed32 # Returns the hyperbolic sine of the radian argument `x`
+Fixed32.cosh(x: Fixed32): Fixed32 # Returns the hyperbolic cosine of the radian argument `x`
 Fixed32.tanh(x: Fixed32): Fixed32 # Returns the hyperbolic tangent of the radian argument `x`
+Fixed32.asinh(x: Fixed32): Fixed32 # Returns the inverse hyperbolic sine of the radian argument `x`
+Fixed32.acosh(x: Fixed32): Fixed32 # Returns the inverse hyperbolic cosine of the radian argument `x`
 Fixed32.atanh(x: Fixed32): Fixed32 # Returns the inverse hyperbolic tangent of the radian argument `x`
+Fixed32.atan2(y: Fixed32, x: Fixed32): Fixed32 # Returns the inverse tangent of `y / x`, using the signs of the arguments to determine the quadrant of the result
 Fixed32.sec(x: Fixed32): Fixed32 # Returns the secant of the radian argument `x`
 Fixed32.asec(x: Fixed32): Fixed32 # Returns the inverse secant of the radian argument `x`
 Fixed32.sech(x: Fixed32): Fixed32 # Returns the hyperbolic secant of the radian argument `x`

@@ -231,6 +231,8 @@ struct Uint64: 8 {
 
 	/// todo: deprecated method, use the called one
 	inline reverseBytes(uint64 x) = uint64(inline(reverseBytes(Uint64(inline(x)))));
+	/// todo: deprecated method, use the called one
+	inline scanReverse(uint64 x) = scanReverse(Uint64(inline(x)));
 
 	/// Extracts and zero-extends a bit field from a value
 	static uint64 zeroExtend(uint64 value, int32 offs, int32 size) {

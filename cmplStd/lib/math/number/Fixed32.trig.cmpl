@@ -1,34 +1,37 @@
 enum: int32 {
 	mpi_29: 0x6487ed51,                             // 3.141592653589793 : pi
-	pi: mpi_29 >> (29 - precision),                 // pi: 3.141592653589793
-	twoPi: mpi_29 >> (29 - precision - 1),          // 2 * pi
-	halfPi: mpi_29 >> (29 - precision + 1),         // pi / 2
-}
-
-// evaluate a polynomial using Horner's method
-static int64 poly_30(int64 x, int32 polynomial...) {
-	int64 result = 0;
-	for (int i = polynomial.length - 1; i >= 0; i -= 1) {
-		result *= x;
-		result += result & (1 << 29);
-		result >>= 30;
-		result += polynomial[i];
-	}
-	return result;
+	pi: mpi_29 + (useRounding << 28 - precision) >> (29 - precision),         // pi: 3.141592653589793
+	twoPi: mpi_29 + (useRounding << 27 - precision) >> (29 - precision - 1),  // 2 * pi
+	halfPi: mpi_29 + (useRounding << 29 - precision) >> (29 - precision + 1), // pi / 2
 }
 
 /// Converts the input to degrees from radians: $radians * 180 / pi$
+// Special cases:
+//  * degrees(NaN) = NaN
+//  * degrees(±Inf) = ±Inf
+//  * degrees(x) = ±Inf, if the result is too large to be represented (only if `Fixed32.overflow` is defined)
+//  - degrees(0) = 0
 static Fixed32 degrees(Fixed32 radians) {
+	if (radians.bits == nan) {
+		static if (struct(Fixed32.overflow) == function) {
+			return Fixed32.overflow(0, "degrees(NaN)", radians);
+		}
+		return radians;
+	}
+	if (radians.isInfinity()) {
+		return radians;
+	}
+
 	int64 result = int64(radians.bits) * 180;
 	static if (struct(Fixed32.overflow) == function) {
-		if ((result >> 63) != (result >> 33) || radians.bits == nan) {
-			return Fixed32.overflow(result, "degrees", radians);
+		if ((result >> 63) != (result >> 33)) {
+			return Fixed32.overflow(result, "degrees.result", radians);
 		}
 	}
-	result = (result << 29) / mpi_29;
+	result = divRound(result << 29, mpi_29);
 	static if (struct(Fixed32.overflow) == function) {
-		if ((result >> 63) != (result >> 31)) {
-			return Fixed32.overflow(result, "degrees", radians);
+		if ((result >> 63) != (result >> 31) || result == int64(nan)) {
+			return Fixed32.overflow(result, "degrees.result", radians);
 		}
 	}
 
@@ -36,13 +39,29 @@ static Fixed32 degrees(Fixed32 radians) {
 }
 
 /// Converts the input to radians from degrees: $degrees * pi / 180$
+// Special cases:
+//  * radians(NaN) = NaN
+//  * radians(±Inf) = ±Inf
+//  - radians(0) = 0
 static Fixed32 radians(Fixed32 degrees) {
+	if (degrees.bits == nan) {
+		static if (struct(Fixed32.overflow) == function) {
+			return Fixed32.overflow(0, "radians(NaN)", degrees);
+		}
+		return degrees;
+	}
+	if (degrees.isInfinity()) {
+		return degrees;
+	}
+
 	int64 result = int64(degrees.bits) * mpi_29 / 180;
-	result += result & (1 << 28);
+	static if (useRounding) {
+		result += result & (1 << 28);
+	}
 	result >>= 29;
 	static if (struct(Fixed32.overflow) == function) {
-		if ((result >> 63) != (result >> 31) || degrees.bits == nan) {
-			return Fixed32.overflow(result, "radians", degrees);
+		if ((result >> 63) != (result >> 31)) {
+			return Fixed32.overflow(result, "radians.result", degrees);
 		}
 	}
 	return bits(result);
@@ -50,35 +69,31 @@ static Fixed32 radians(Fixed32 degrees) {
 
 /// Returns the sine of the radian argument `x`
 // Special cases:
-//  * sin(±0) = ±0
-//  * sin(±Inf) = NaN
 //  * sin(NaN) = NaN
+//  * sin(±Inf) = NaN
+//  - sin(±0) = ±0
 static Fixed32 sin(Fixed32 x) {
-	if (x.bits == -x.bits) {
-		// x.bits == 0 || x.bits == nan
-		return x;
+	if (!x.isFinite()) {
+		static if (struct(Fixed32.overflow) == function) {
+			return Fixed32.overflow(0, "sin.args", x);
+		}
+		return bits(nan);
 	}
 
 	enum: int32 {
-		/* old polynomial values:
-		p0: (1 << 30) / +1;				// 1/1!
-		p1: (1 << 30) / -6;				// 1/3!
-		p2: (1 << 30) / +120;			// 1/5!
-		p3: (1 << 30) / -5040;			// 1/7!
-		p4: (1 << 30) / +362880;		// 1/9!
-		p5: (1 << 30) / -39916800;		// 1/11!
-		*/// new values adapted from: https://www.geometrictools.com/GTE/Mathematics/SinEstimate.h
-		p0: (1 << 30) * +1.0,
-		p1: (1 << 30) * -1.6666666601721269e-1,
-		p2: (1 << 30) * +8.3333303183525942e-3,
-		p3: (1 << 30) * -1.9840782426250314e-4,
-		p4: (1 << 30) * +2.7521557770526783e-6,
-		p5: (1 << 30) * -2.3828544692960918e-8,
-
 		pi: mpi_29 >> 1,
 		twoPi: mpi_29 >> 0,
 		halfPi: mpi_29 >> 2,
 	}
+	static int32 polynomial![] = {
+		// values adapted from: https://www.geometrictools.com/GTE/Mathematics/SinEstimate.h
+		coef_30(+1.0),
+		coef_30(-1.6666666601721269e-1),
+		coef_30(+8.3333303183525942e-3),
+		coef_30(-1.9840782426250314e-4),
+		coef_30(+2.7521557770526783e-6),
+		coef_30(-2.3828544692960918e-8),
+	};
 
 	int64 bits = int64(x.bits) << (28 - precision);
 	bits %= twoPi;
@@ -100,115 +115,41 @@ static Fixed32 sin(Fixed32 x) {
 
 	// x in [0, pi / 2)
 	int64 xsq = bits * bits >> 2 * 28 - 30;
-	int64 res = poly_30(xsq, p0, p1, p2, p3, p4, p5);
+	int64 res = poly_30(xsq, ...polynomial);
 	res *= sign * bits;
-	res += res & (1U << 57 - precision);
+	static if (useRounding) {
+		res += res & (int64(1) << 57 - precision);
+	}
 	return bits(res >> 58 - precision);
 }
 
-/// Returns the inverse sine of the radian argument `x`
+/// Returns the cosine of the radian argument `x`
 // Special cases:
-//  - asin(±0) = ±0
-//  * asin(x > 1) = NaN
-//  * asin(x < -1) = NaN
-//  * asin(NaN) = NaN
-//  - asin(±1/2) = ±pi/6
-//  - asin(±1) = ±pi/2
-// asin(x) = atan2(x, sqrt((1 + x) * (1 - x)))
-//  = 2 * atan(x / (1 + sqrt(1 - x * x)))
-static Fixed32 asin(Fixed32 x) {
-	if (x.bits < -one || x.bits > one) {
+//  * cos(NaN) = NaN
+//  * cos(±Inf) = NaN
+//  - cos(±0) = 1
+static Fixed32 cos(Fixed32 x) {
+	if (!x.isFinite()) {
 		static if (struct(Fixed32.overflow) == function) {
-			return Fixed32.overflow(0, "asin.args", x);
+			return Fixed32.overflow(0, "cos.args", x);
 		}
 		return bits(nan);
 	}
 
 	enum: int32 {
-		// values adapted from: https://www.geometrictools.com/GTE/Mathematics/ACosEstimate.h
-		p0: (1 << 30) * +1.5707963267948966,
-		p1: (1 << 30) * -2.1458939285677325e-1,
-		p2: (1 << 30) * +8.8784960563641491e-2,
-		p3: (1 << 30) * -4.8887131453156485e-2,
-		p4: (1 << 30) * +2.7011519960012720e-2,
-		p5: (1 << 30) * -1.1210537323478320e-2,
-		p6: (1 << 30) * +2.3078166879102469e-3,
-	}
-
-	int32 sign = 1;
-	if (x.bits < 0) {
-		x.bits = -x.bits;
-		sign = -sign;
-	}
-	int64 res = x.bits << 30 - precision;
-	res = poly_30(res, p0, p1, p2, p3, p4, p5, p6);
-	x = sqrt(bits(one).sub(x));
-	res = res * x.bits >> 30;
-	return bits(sign * (halfPi - res));
-}
-
-/// Returns the hyperbolic sine of the radian argument `x`
-// Special cases:
-//  * sinh(±0) = ±0
-//  - sinh(±Inf) = ±Inf
-//  * sinh(NaN) = NaN
-// sinh(x) = (exp(x) - exp(-x)) / 2
-static Fixed32 sinh(Fixed32 x) {
-	if (x.bits == -x.bits) {
-		// x.bits == 0 || x.bits == nan
-		return x;
-	}
-
-	return sub(exp(x), exp(neg(x))).div(2);
-}
-
-/// Returns the inverse hyperbolic sine of the radian argument `x`
-// Special cases:
-//  * asinh(±0) = ±0
-//  - asinh(±Inf) = ±Inf
-//  * asinh(NaN) = NaN
-// asinh(x) = log(x + sqrt(x * x + 1))
-static Fixed32 asinh(Fixed32 x) {
-	if (x.bits == -x.bits) {
-		// x.bits == 0 || x.bits == nan
-		return x;
-	}
-
-	return ln(x.add(sqrt(madSat(x, x, bits(one)))));
-}
-
-
-/// Returns the cosine of the radian argument `x`
-// Special cases:
-//  * cos(±Inf) = NaN
-//  * cos(NaN) = NaN
-//  - cos(±0) = 1
-static Fixed32 cos(Fixed32 x) {
-	if (x.bits == nan) {
-		return x;
-	}
-
-	enum: int32 {
-		/* old polynomial values:
-		q0: (1 << 30) / +1;				// 1/0!
-		q1: (1 << 30) / -2;				// 1/2!
-		q2: (1 << 30) / +24;			// 1/4!
-		q3: (1 << 30) / -720;			// 1/6!
-		q4: (1 << 30) / +40320;			// 1/8!
-		q5: (1 << 30) / -3628800;		// 1/10!
-		q6: (1 << 30) / +479001600;		// 1/12!
-		*/// new values adapted from: https://www.geometrictools.com/GTE/Mathematics/CosEstimate.h
-		q0: (1 << 30) * +1.0,
-		q1: (1 << 30) * -4.9999999508695869e-1,
-		q2: (1 << 30) * +4.1666638865338612e-2,
-		q3: (1 << 30) * -1.3888377661039897e-3,
-		q4: (1 << 30) * +2.4760495088926859e-5,
-		q5: (1 << 30) * -2.6051615464872668e-7,
-
 		pi: mpi_29 >> 1,
 		twoPi: mpi_29 >> 0,
 		halfPi: mpi_29 >> 2,
 	}
+	static int32 polynomial![] = {
+		// values adapted from: https://www.geometrictools.com/GTE/Mathematics/CosEstimate.h
+		coef_30(+1.0),
+		coef_30(-4.9999999508695869e-1),
+		coef_30(+4.1666638865338612e-2),
+		coef_30(-1.3888377661039897e-3),
+		coef_30(+2.4760495088926859e-5),
+		coef_30(-2.6051615464872668e-7),
+	};
 
 	int64 bits = int64(x.bits) << (28 - precision);
 	bits %= twoPi;
@@ -230,18 +171,170 @@ static Fixed32 cos(Fixed32 x) {
 
 	// x in [0, pi / 2)
 	int64 xsq = bits * bits >> 2 * 28 - 30;
-	int64 res = poly_30(xsq, q0, q1, q2, q3, q4, q5);
+	int64 res = poly_30(xsq, ...polynomial);
 	res *= sign;
-	res += res & (1 << 29 - precision);
+	static if (useRounding) {
+		res += res & (1 << 29 - precision);
+	}
 	return bits(res >> (30 - precision));
+}
+
+/// Returns the tangent of the radian argument `x`
+// Special cases:
+//  * tan(NaN) = NaN
+//  * tan(±Inf) = NaN
+//  * tan(x) = NaN, if the angle reduced to pi / 2 is exactly zero (the sign of the pole is unknown)
+//  * tan(x) = ±Inf, if the result is too large to be represented (overflow near pi / 2 + k * pi)
+//  - tan(±0) = ±0
+static Fixed32 tan(Fixed32 x) {
+	if (!x.isFinite()) {
+		static if (struct(Fixed32.overflow) == function) {
+			return Fixed32.overflow(0, "tan.args", x);
+		}
+		return bits(nan);
+	}
+
+	static int32 polynomial_sin![] = {
+		// sin(x) / x, values adapted from: https://www.geometrictools.com/GTE/Mathematics/SinEstimate.h
+		coef_30(+1.0),
+		coef_30(-1.6666666601721269e-1),
+		coef_30(+8.3333303183525942e-3),
+		coef_30(-1.9840782426250314e-4),
+		coef_30(+2.7521557770526783e-6),
+		coef_30(-2.3828544692960918e-8),
+	};
+	static int32 polynomial_cos![] = {
+		// cos(x), values adapted from: https://www.geometrictools.com/GTE/Mathematics/CosEstimate.h
+		coef_30(+1.0),
+		coef_30(-4.9999999508695869e-1),
+		coef_30(+4.1666638865338612e-2),
+		coef_30(-1.3888377661039897e-3),
+		coef_30(+2.4760495088926859e-5),
+		coef_30(-2.6051615464872668e-7),
+	};
+	enum: int32 {
+		// cot: the result is `quotient * 2 ** (2 * precision + 1) / r`, keep the numerator in 64 bits
+		cotBits: 2 * precision + 1 > 32 ? 32 : 2 * precision + 1,
+	}
+	static assert(precision >= 1 && precision <= 29, "precision must be between 1 and 29");
+
+	// pi / 2 in Q61: 0x3243F6A8885A308D, and in Q(31 + precision)
+	int64 halfPi = (int64(0x3243F6A8) << 32 | 0x885A308DU) >> 30 - precision;
+	int64 quarterPi = halfPi >> 1;
+
+	// reduce the angle in Q(31 + precision), r in [-pi / 4, pi / 4]
+	int64 angle = int64(x.bits) << 31;
+	int64 k = angle / halfPi;
+	int64 r = angle - k * halfPi;
+	if (r > quarterPi) {
+		r -= halfPi;
+		k += 1;
+	}
+	else if (r < -quarterPi) {
+		r += halfPi;
+		k -= 1;
+	}
+
+	// r in Q30, sin(r) / r and cos(r) in Q30
+	int64 r30 = r >> precision + 1;
+	int64 rsq = r30 * r30 >> 30;
+	int64 sin = poly_30(rsq, ...polynomial_sin);
+	int64 cos = poly_30(rsq, ...polynomial_cos);
+
+	int64 result = 0;
+	if ((k & 1) == 0) {
+		// tan(r) = r * (sin(r) / r) / cos(r); cos(r) >= 0.7
+		result = r30 * divRound(sin << 30, cos);
+		static if (useRounding) {
+			result += int64(1) << 59 - precision;
+		}
+		result >>= 60 - precision;
+	} else {
+		// -cot(r) = -(cos(r) / (sin(r) / r)) / r; sin(r) / r >= 0.9
+		int64 div = r >> 2 * precision + 1 - cotBits;
+		if (div == 0) {
+			// tan(pi / 2) is undefined
+			static if (struct(Fixed32.overflow) == function) {
+				return Fixed32.overflow(0, "tan.args", x);
+			}
+			return bits(nan);
+		}
+		result = -divRound(divRound(cos << 30, sin) << cotBits, div);
+	}
+
+	static if (struct(Fixed32.overflow) == function) {
+		if ((result >> 63) != (result >> 31) || result == int64(nan)) {
+			return Fixed32.overflow(result, "tan.result", x);
+		}
+	}
+	return bits(result);
+}
+
+
+/// Returns the inverse sine of the radian argument `x`
+// Special cases:
+//  * asin(NaN) = NaN
+//  * asin(x > 1) = NaN, including +Inf
+//  * asin(x < -1) = NaN, including -Inf
+//  - asin(±0) = ±0
+//  - asin(±1/2) = ±pi/6
+//  - asin(±1) = ±pi/2
+// asin(x) = x * R(x * x), if |x| <= 1/2, where R(z) = asin(sqrt(z)) / sqrt(z)
+// asin(x) = pi / 2 - 2 * asin(sqrt(z)) = pi / 2 - 2 * sqrt(z) * R(z), where z = (1 - x) / 2, if x > 1/2
+// R is evaluated only on [0, 1/4], where a degree 7 polynomial has an error of 2e-11,
+// the argument reduction is exact, and everything is evaluated in Q30 (including the square root),
+// so the only significant error left is the final rounding to Q(precision)
+static Fixed32 asin(Fixed32 x) {
+	if (x.bits > one || x.bits < -one) {
+		static if (struct(Fixed32.overflow) == function) {
+			return Fixed32.overflow(0, "asin.args", x);
+		}
+		return bits(nan);
+	}
+
+	static int32 polynomial![] = {
+		// chebyshev fit of asin(sqrt(z)) / sqrt(z) on [0, 1/4], in Q30
+		coef_30(0.9999999999863535),
+		coef_30(0.16666667364182589),
+		coef_30(0.07499941908966705),
+		coef_30(0.04466113926470361),
+		coef_30(0.030102507343481265),
+		coef_30(0.024650860288981703),
+		coef_30(0.007401013736046853),
+		coef_30(0.03474841758971276),
+	};
+
+	int32 sign = 1;
+	if (x.bits < 0) {
+		x.bits = -x.bits;
+		sign = -sign;
+	}
+
+	// result in Q60
+	int64 res;
+	if (x.bits <= one >> 1) {
+		// asin(x) = x * R(x * x)
+		int64 x30 = int64(x.bits) << 30 - precision;
+		res = x30 * poly_30(x30 * x30 >> 30, ...polynomial);
+	} else {
+		// z = (1 - x) / 2 in Q30, z in [0, 1/4)
+		int64 z = int64(one - x.bits) << 29 - precision;
+
+		// pi / 2 - 2 * sqrt(z) * R(z), where pi / 2 in Q60 is mpi_29 << 30
+		res = (int64(mpi_29) << 30) - 2 * sqrtQ30(z) * poly_30(z, ...polynomial);
+	}
+	static if (useRounding) {
+		res += res & (int64(1) << 59 - precision);
+	}
+	return bits(sign * (res >> 60 - precision));
 }
 
 /// Returns the inverse cosine of the radian argument `x`
 // Special cases:
-//  - acos(±0) = pi/2
-//  * acos(x > 1) = NaN
-//  * acos(x < -1) = NaN
 //  * acos(NaN) = NaN
+//  * acos(x > 1) = NaN, including +Inf
+//  * acos(x < -1) = NaN, including -Inf
+//  - acos(±0) = pi/2
 //  - acos(1) = 0
 //  - acos(-1) = pi
 //  - acos(1/2) = pi/3
@@ -256,177 +349,76 @@ static Fixed32 acos(Fixed32 x) {
 		return bits(nan);
 	}
 
-	enum: int32 {
+	static int32 polynomial![] = {
 		// values adapted from: https://www.geometrictools.com/GTE/Mathematics/ACosEstimate.h
-		p0: (1 << 30) * +1.5707963267948966,
-		p1: (1 << 30) * -2.1458939285677325e-1,
-		p2: (1 << 30) * +8.8784960563641491e-2,
-		p3: (1 << 30) * -4.8887131453156485e-2,
-		p4: (1 << 30) * +2.7011519960012720e-2,
-		p5: (1 << 30) * -1.1210537323478320e-2,
-		p6: (1 << 30) * +2.3078166879102469e-3,
-	}
+		coef_30( +1.5707963267948966),
+		coef_30( -2.1458939285677325e-1),
+		coef_30( +8.8784960563641491e-2),
+		coef_30( -4.8887131453156485e-2),
+		coef_30( +2.7011519960012720e-2),
+		coef_30( -1.1210537323478320e-2),
+		coef_30( +2.3078166879102469e-3),
+	};
 
-	int32 shift = 0;
+	// shift is in Q(30 + precision), where pi in Q30 is 2 * mpi_29
+	int64 shift = 0;
 	int32 sign = 1;
 	if (x.bits <= 0) {
 		x.bits = -x.bits;
-		shift = pi;
+		shift = int64(mpi_29) << precision + 1;
 		sign = -1;
 	}
 	int64 res = x.bits << 30 - precision;
-	res = poly_30(res, p0, p1, p2, p3, p4, p5, p6);
+	res = poly_30(res, ...polynomial);
 	x = sqrt(bits(one).sub(x));
-	res = res * x.bits >> 30;
-	return bits(shift + sign * res);
-}
-
-/// Returns the hyperbolic cosine of the radian argument `x`
-// Special cases:
-//  * cosh(±0) = 1
-//  - cosh(±Inf) = +Inf
-//  * cosh(NaN) = NaN
-// cosh(x) = (exp(x) + exp(-x)) / 2
-static Fixed32 cosh(Fixed32 x) {
-	if (x.bits == -x.bits) {
-		if (x.bits == 0) {
-			return bits(one);
-		}
-		return x;
+	res = shift + sign * res * x.bits;
+	static if (useRounding) {
+		res += res & (1 << 29);
 	}
-
-	return add(exp(x), exp(neg(x))).div(2);
-}
-
-/// Returns the inverse hyperbolic cosine of the radian argument `x`
-// Special cases:
-//  * acosh(x < 1) = NaN
-//  - acosh(1) = 0
-//  - acosh(Inf) = Inf
-//  * acosh(NaN) = NaN
-// acosh(x) = log(x + sqrt(x * x - 1))
-static Fixed32 acosh(Fixed32 x) {
-	if (x.bits < one) {
-		// including nan
-		return bits(nan);
-	}
-
-	return ln(x.add(sqrt(madSat(x, x, bits(-one)))));
-}
-
-
-/// Returns the tangent of the radian argument `x`
-// Special cases:
-//  * tan(±0) = ±0
-//  - tan(±Inf) = NaN
-//  * tan(NaN) = NaN
-// tan(x) = sin(x) / cos(x)
-static Fixed32 tan(Fixed32 x) {
-	if (x.bits == -x.bits) {
-		// x.bits == 0 || x.bits == nan
-		return x;
-	}
-
-	enum: int32 {
-		q0: (1 << 30) / +1,				// 1/0!
-		p0: (1 << 30) / +1,				// 1/1!
-		q1: (1 << 30) / -2,				// 1/2!
-		p1: (1 << 30) / -6,				// 1/3!
-		q2: (1 << 30) / +24,			// 1/4!
-		p2: (1 << 30) / +120,			// 1/5!
-		q3: (1 << 30) / -720,			// 1/6!
-		p3: (1 << 30) / -5040,			// 1/7!
-		q4: (1 << 30) / +40320,			// 1/8!
-		p4: (1 << 30) / +362880,		// 1/9!
-		q5: (1 << 30) / -3628800,		// 1/10!
-		p5: (1 << 30) / -39916800,		// 1/11!
-		q6: (1 << 30) / +479001600,		// 1/12!
-		p6: (1 << 30) / +6227020800,	// 1/13!
-
-		pi: mpi_29 >> 1,
-		twoPi: mpi_29 >> 0,
-		halfPi: mpi_29 >> 2,
-	}
-
-	int64 bits = int64(x.bits) << (28 - precision);
-	bits %= twoPi;
-	if (bits < 0) {
-		bits += twoPi;
-	}
-
-	// x in [0, 2*pi)
-	int64 sin = bits;
-	int64 cos = bits;
-	int64 result = 1;
-	if (bits >= pi) {
-		sin = sin - pi;
-		cos = twoPi - cos;
-		result = -result;
-	}
-
-	// x in [0, pi)
-	if (sin >= halfPi) {
-		sin = pi - sin;
-	}
-	if (cos >= halfPi) {
-		cos = cos - pi;
-		result = -result;
-	}
-
-	// x in [0, pi / 2)
-	int64 ssq = sin * sin >> 2 * 28 - 30;
-	int64 csq = cos * cos >> 2 * 28 - 30;
-	sin = sin * poly_30(ssq, p0, p1, p2, p3, p4, p5, p6);
-	cos = poly_30(csq, q0, q1, q2, q3, q4, q5, q6);
-	if (cos != 0) {
-		result *= (sin >> 28 - precision) / cos;
-	}
-
-	static if (struct(Fixed32.overflow) == function) {
-		if ((result >> 63) != (result >> 31)) {
-			return Fixed32.overflow(result, "tan.result", x);
-		}
-	}
-	return bits(result);
+	return bits(res >> 30);
 }
 
 /// Returns the inverse tangent of the radian argument `x`
 // Special cases:
-//  * atan(±0) = ±0
-//  - atan(±Inf) = ±pi/2
 //  * atan(NaN) = NaN
+//  * atan(±Inf) = ±pi/2
+//  - atan(±0) = ±0
 //  - atan(±1) = ±pi/4
 static Fixed32 atan(Fixed32 x) {
-	if (x.bits == nan) {
-		static if (struct(Fixed32.overflow) == function) {
-			return Fixed32.overflow(0, "atan.args", x);
+	if (!x.isFinite()) {
+		if (x.isUndefined()) {
+			static if (struct(Fixed32.overflow) == function) {
+				return Fixed32.overflow(0, "atan.args", x);
+			}
+			return bits(nan);
 		}
-		return x;
+		return bits(x.bits < 0 ? -halfPi : halfPi);
 	}
 
-	enum: int32 {
+	static int32 polynomial![] = {
 		// values adapted from: https://www.geometrictools.com/GTE/Mathematics/ATanEstimate.h
-		p0: (1 << 30) * +1.0,
-		p1: (1 << 30) * -3.3324998579202170e-1,
-		p2: (1 << 30) * +1.9856563505717162e-1,
-		p3: (1 << 30) * -1.3374657325451267e-1,
-		p4: (1 << 30) * +8.1675882859940430e-2,
-		p5: (1 << 30) * -3.5059680836411644e-2,
-		p6: (1 << 30) * +7.2128853633444123e-3,
-	}
+		coef_30(+1.0),
+		coef_30(-3.3324998579202170e-1),
+		coef_30(+1.9856563505717162e-1),
+		coef_30(-1.3374657325451267e-1),
+		coef_30(+8.1675882859940430e-2),
+		coef_30(-3.5059680836411644e-2),
+		coef_30(+7.2128853633444123e-3),
+	};
 
+	// shift is in Q(30 + precision), where pi / 2 in Q30 is mpi_29
 	int32 sign = 1;
-	int32 shift = 0;
+	int64 shift = 0;
 	if (x.bits > one) {
 		// return pi / 2 - atan(1 / x);
-		x.bits = (int64(one) << precision) / x.bits;
-		shift = pi / 2;
+		x.bits = divRound(int64(one) << precision, x.bits);
+		shift = int64(mpi_29) << precision;
 		sign = -1;
 	}
 	else if (x.bits < -one) {
 		// return -pi / 2 - atan(1 / x);
-		x.bits = (int64(one) << precision) / x.bits;
-		shift = -pi / 2;
+		x.bits = divRound(int64(one) << precision, x.bits);
+		shift = -(int64(mpi_29) << precision);
 		sign = -1;
 	}
 
@@ -436,15 +428,107 @@ static Fixed32 atan(Fixed32 x) {
 	} else {
 		xsq <<= 30 - 2 * precision;
 	}
-	int64 res = poly_30(xsq, p0, p1, p2, p3, p4, p5, p6);
-	return bits(shift + (sign * res * x.bits >> 30));
+	int64 res = poly_30(xsq, ...polynomial);
+	res = shift + sign * res * x.bits;
+	static if (useRounding) {
+		res += res & (1 << 29);
+	}
+	return bits(res >> 30);
+}
+
+
+// Returns (exp(|x|) + sign * exp(-|x|)) / 2 for a finite `x`: cosh(|x|) for sign = 1, sinh(|x|) for sign = -1
+// both exponentials are aligned with 30 guard bits, so the result is rounded only once
+static int64 expHalf_30(Fixed32 x, int32 sign) {
+	// t = |x| * log2(e) in Q(31 + precision)
+	int64 a = x.bits < 0 ? -int64(x.bits) : x.bits;
+	int64 t = mulLog2e_31(a);
+
+	// t >= 0, so: 0 <= ip, and: -ip - 1 <= in <= 0
+	int32 ip = t >> 31 + precision;
+	int32 in = -t >> 31 + precision;
+	if (ip >= 32 - precision) {
+		// exp(|x|) / 2 >= 2 ** (31 - precision)
+		return -int64(nan);
+	}
+
+	// (2 ** i) / 2 is realized as a shift of the Q31 mantissa: 1 <= sp <= 32 - precision <= sn
+	int32 sp = 32 - precision - ip;
+	int32 sn = 32 - precision - in;
+	int64 rp = int64(exp2Q32(+t >> precision - 1)) << 30 >> sp;
+	int64 rn = sn < 63 ? int64(exp2Q32(-t >> precision - 1)) << 30 >> sn : 0;
+
+	int64 res = rp + sign * rn;
+	static if (useRounding) {
+		res += res & (1 << 29);
+	}
+	return res >> 30;
+}
+
+/// Returns the hyperbolic sine of the radian argument `x`
+// Special cases:
+//  * sinh(NaN) = NaN
+//  * sinh(±Inf) = ±Inf
+//  * sinh(x) = ±Inf, if the result is too large to be represented (overflow)
+//  - sinh(±0) = ±0
+// sinh(x) = (exp(x) - exp(-x)) / 2
+static Fixed32 sinh(Fixed32 x) {
+	if (!x.isFinite()) {
+		if (x.isUndefined()) {
+			static if (struct(Fixed32.overflow) == function) {
+				return Fixed32.overflow(0, "sinh.args", x);
+			}
+			return bits(nan);
+		}
+		return x;
+	}
+
+	// sinh(-x) = -sinh(x)
+	int64 res = expHalf_30(x, -1);
+	if (res >= inf) {
+		static if (struct(Fixed32.overflow) == function) {
+			return Fixed32.overflow(x.bits, "sinh.result", x);
+		}
+		return Fixed32.bits(x.bits < 0 ? -inf : inf);
+	}
+	return Fixed32.bits(x.bits < 0 ? -res : res);
+}
+
+/// Returns the hyperbolic cosine of the radian argument `x`
+// Special cases:
+//  * cosh(NaN) = NaN
+//  * cosh(±Inf) = +Inf
+//  * cosh(x) = +Inf, if the result is too large to be represented (overflow)
+//  - cosh(±0) = 1
+// cosh(x) = (exp(x) + exp(-x)) / 2
+static Fixed32 cosh(Fixed32 x) {
+	if (!x.isFinite()) {
+		if (x.isUndefined()) {
+			static if (struct(Fixed32.overflow) == function) {
+				return Fixed32.overflow(0, "cosh.args", x);
+			}
+			return bits(nan);
+		}
+		return bits(inf);
+	}
+
+	// cosh(-x) = cosh(x), the result is always positive
+	int64 res = expHalf_30(x, 1);
+	if (res >= inf) {
+		static if (struct(Fixed32.overflow) == function) {
+			return Fixed32.overflow(inf, "cosh.result", x);
+		}
+		return Fixed32.bits(inf);
+	}
+	return Fixed32.bits(res);
 }
 
 /// Returns the hyperbolic tangent of the radian argument `x`
 // Special cases:
-//  * tanh(±0) = ±0
-//  - tanh(±Inf) = ±1
 //  * tanh(NaN) = NaN
+//  * tanh(±Inf) = ±1
+//  - tanh(±0) = ±0
+//  - tanh(x) = ±1, for large values of |x|
 // tanh(x) = sinh(x) / cosh(x)
 //  = (exp(x) - exp(-x)) / (exp(x) + exp(-x))
 //  = (exp(2 * x) - 1) / (exp(2 * x) + 1)
@@ -452,56 +536,259 @@ static Fixed32 atan(Fixed32 x) {
 //  = ...
 //  = 1 - 2 / (exp(2 * x) + 1)
 static Fixed32 tanh(Fixed32 x) {
-	if (x.bits == -x.bits) {
-		// x.bits == 0 || x.bits == nan
+	if (!x.isFinite()) {
+		if (x.isUndefined()) {
+			static if (struct(Fixed32.overflow) == function) {
+				return Fixed32.overflow(0, "tanh.args", x);
+			}
+			return bits(nan);
+		}
+		return bits(x.bits < 0 ? -one : one);
+	}
+
+	// tanh(-x) = -tanh(x), tanh(|x|) = (1 - e) / (1 + e), where e = exp(-2 * |x|), 0 < e < 1
+	// t = |x| * log2(e) in Q(31 + precision)
+	int64 a = x.bits < 0 ? -int64(x.bits) : x.bits;
+	int64 t = mulLog2e_31(a);
+
+	// e = 2 ** (-2 * t) = mantissa * 2 ** n, n = floor(-2 * t) < 0, without doubling t, which might overflow
+	int32 n = -t >> 30 + precision;
+	int64 e = 0;
+	if (n > -62) {
+		// e in Q61, using the Q31 mantissa with 30 guard bits
+		static if (precision >= 2) {
+			e = int64(exp2Q32(-t >> precision - 2)) << 30 >> -n;
+		} else {
+			e = int64(exp2Q32(-t << 2 - precision)) << 30 >> -n;
+		}
+	}
+
+	// 2 ** 61 <= denominator < 2 ** 62, so dropping its last `precision` bits does not affect the result
+	int64 one_61 = int64(1) << 61;
+	int64 res = divRound(one_61 - e, one_61 + e >> precision);
+	return bits(x.bits < 0 ? -res : res);
+}
+
+/// Returns the inverse hyperbolic sine of the radian argument `x`
+// Special cases:
+//  * asinh(NaN) = NaN
+//  * asinh(±Inf) = ±Inf
+//  * asinh(±0) = ±0
+// asinh(x) = log(x + sqrt(x * x + 1))
+static Fixed32 asinh(Fixed32 x) {
+	if (!x.isFinite() || x.bits == 0) {
+		if (x.isUndefined()) {
+			static if (struct(Fixed32.overflow) == function) {
+				return Fixed32.overflow(0, "asinh.args", x);
+			}
+			return bits(nan);
+		}
+		// ±inf, and zero
 		return x;
 	}
 
-	// precision trick: calculate exp(-x)
-	int32 sign = 1;
-	if (x.bits > 0) {
-		x.bits = -x.bits;
-		sign = -1;
+	// asinh(-x) = -asinh(x)
+	int64 a = x.bits < 0 ? -int64(x.bits) : x.bits;
+
+	// s = a * a + 1 in Q(2 * precision), scaled by `j` bits to Q30, in the range [2, 8) if possible,
+	// to have its square root with `k` extra fraction bits: sqrt(s * 2 ** j * 2 ** 30) = sqrt(s) * 2 ** k
+	int64 s = a * a + (int64(1) << 2 * precision);
+	int32 k = (61 - Uint64.scanReverse(s)) / 2;
+	int32 j = 2 * k - 30;
+	int64 res = lnQ30((a << k) + sqrtQ30(j < 0 ? s >> -j : s << j), precision + k);
+	static if (useRounding) {
+		res += res & (int64(1) << 29 - precision);
+	}
+	res >>= 30 - precision;
+	return bits(x.bits < 0 ? -res : res);
+}
+
+/// Returns the inverse hyperbolic cosine of the radian argument `x`
+// Special cases:
+//  * acosh(x < 1) = NaN, including -Inf
+//  * acosh(1) = 0
+//  * acosh(+Inf) = +Inf
+//  * acosh(NaN) = NaN
+// acosh(x) = log(x + sqrt(x * x - 1))
+static Fixed32 acosh(Fixed32 x) {
+	if (x.bits <= one) {
+		if (x.bits == one) {
+			return bits(0);
+		}
+		// including nan
+		static if (struct(Fixed32.overflow) == function) {
+			return Fixed32.overflow(0, "acosh.args", x);
+		}
+		return bits(nan);
+	}
+	if (x.isPosInf()) {
+		return x;
 	}
 
-	x = exp(x.mul(2));
-	return div(x.add(-1), x.add(1)).mul(sign);
+	// s = a * a - 1 in Q(2 * precision), scaled by `j` bits to Q30, in the range [2, 8) if possible,
+	// to have its square root with `k` extra fraction bits: sqrt(s * 2 ** j * 2 ** 30) = sqrt(s) * 2 ** k
+	// this matters near one, where: acosh(1 + d) ~ sqrt(2 * d)
+	int64 a = x.bits;
+	int64 s = a * a - (int64(1) << 2 * precision);
+	int32 k = (61 - Uint64.scanReverse(s)) / 2;
+	int32 j = 2 * k - 30;
+	int64 res = lnQ30((a << k) + sqrtQ30(j < 0 ? s >> -j : s << j), precision + k);
+	static if (useRounding) {
+		res += res & (int64(1) << 29 - precision);
+	}
+	return bits(res >> 30 - precision);
 }
 
 /// Returns the inverse hyperbolic tangent of the radian argument `x`
 // Special cases:
-//  - atanh(±0) = ±0
-//  - atanh(±1) = ±Inf
-//  * atanh(x > 1) = NaN
-//  * atanh(x < -1) = NaN
-//  - atanh(±Inf) = NaN
+//  * atanh(±0) = ±0
+//  * atanh(±1) = ±Inf
+//  * atanh(x > 1) = NaN, including +Inf
+//  * atanh(x < -1) = NaN, including -Inf
 //  * atanh(NaN) = NaN
 // atanh(x) = ln((1 + x) / (1 - x)) / 2
 // = -ln((1 - x) / (1 + x)) / 2
 static Fixed32 atanh(Fixed32 x) {
 	if (x.bits <= -one || x.bits >= one) {
-		return bits(nan);
+		static if (struct(Fixed32.overflow) == function) {
+			if (x.bits == -one || x.bits == one) {
+				return Fixed32.overflow(x.bits, "atanh(±1)", x);
+			}
+			return Fixed32.overflow(0, "atanh.args", x);
+		}
+		return bits(x.bits < 0 ? -inf : inf);
+	}
+	if (x.bits == 0) {
+		return x;
 	}
 
-	if (x.bits > 0) {
-		// better precision at division
-		return ln(bits(one).sub(x).divSat(x.add(1))).div(-2);
+	// atanh(-x) = -atanh(x)
+	int64 a = x.bits < 0 ? -int64(x.bits) : x.bits;
+
+	// q = (1 + a) / (1 - a) in Q(61 - precision): 1 < q < 2 ** (precision + 1)
+	int64 q = divRound(one + a << 61 - precision, one - a);
+
+	// ln(q) / 2: the result is in Q31
+	int64 res = lnQ30(q, 61 - precision);
+	static if (useRounding) {
+		res += res & (int64(1) << 30 - precision);
 	}
-	return ln(x.add(1).divSat(bits(one).sub(x))).div(2);
+	res >>= 31 - precision;
+	return bits(x.bits < 0 ? -res : res);
 }
 
+/// Returns the inverse tangent of `y / x`, using the signs of the arguments to determine the quadrant of the result
+// Special cases (in order), there is no negative zero:
+//  * atan2(y, NaN) = NaN
+//  * atan2(NaN, x) = NaN
+//  * atan2(0, x>=0) = 0
+//  * atan2(0, x<0) = +pi
+//  * atan2(y>0, 0) = +pi/2
+//  * atan2(y<0, 0) = -pi/2
+//  * atan2(+Inf, +Inf) = +pi/4
+//  * atan2(-Inf, +Inf) = -pi/4
+//  * atan2(+Inf, -Inf) = +3*pi/4
+//  * atan2(-Inf, -Inf) = -3*pi/4
+//  * atan2(finite y, +Inf) = 0
+//  * atan2(finite y>0, -Inf) = +pi
+//  * atan2(finite y<0, -Inf) = -pi
+//  * atan2(+Inf, finite x) = +pi/2
+//  * atan2(-Inf, finite x) = -pi/2
+// the ratio of the smaller and the larger magnitude is computed in Q30, so it is always in [0, 1],
+// then: atan(t) = pi / 2 - atan(1 / t), and the result is moved to its quadrant in Q60, and it is rounded only once
+static Fixed32 atan2(Fixed32 y, Fixed32 x) {
+	if (x.isUndefined() || y.isUndefined()) {
+		static if (struct(Fixed32.overflow) == function) {
+			return Fixed32.overflow(0, "atan2.args", y, x);
+		}
+		return bits(nan);
+	}
+	if (y.bits == 0) {
+		return bits(x.bits < 0 ? pi : 0);
+	}
+	if (x.bits == 0) {
+		return bits(y.bits < 0 ? -halfPi : halfPi);
+	}
+	if (x.isInfinity()) {
+		if (y.isInfinity()) {
+			// pi / 4 or 3 * pi / 4, where pi / 4 in Q31 is mpi_29
+			int64 q = int64(mpi_29) * (x.bits < 0 ? 3 : 1);
+			static if (useRounding) {
+				q += 1 << 30 - precision;
+			}
+			q >>= 31 - precision;
+			return bits(y.bits < 0 ? -q : q);
+		}
+		if (x.bits > 0) {
+			return bits(0);
+		}
+		return bits(y.bits < 0 ? -pi : pi);
+	}
+	if (y.isInfinity()) {
+		return bits(y.bits < 0 ? -halfPi : halfPi);
+	}
+
+	static int32 polynomial![] = {
+		// values adapted from: https://www.geometrictools.com/GTE/Mathematics/ATanEstimate.h
+		coef_30(+1.0),
+		coef_30(-3.3324998579202170e-1),
+		coef_30(+1.9856563505717162e-1),
+		coef_30(-1.3374657325451267e-1),
+		coef_30(+8.1675882859940430e-2),
+		coef_30(-3.5059680836411644e-2),
+		coef_30(+7.2128853633444123e-3),
+	};
+
+	int64 ay = y.bits < 0 ? -int64(y.bits) : y.bits;
+	int64 ax = x.bits < 0 ? -int64(x.bits) : x.bits;
+
+	// t = min / max in Q30, the angle in the first octant is in Q60
+	int64 t = ay <= ax ? divRound(ay << 30, ax) : divRound(ax << 30, ay);
+	int64 res = t * poly_30(t * t >> 30, ...polynomial);
+	if (ay > ax) {
+		// pi / 2 - atan(x / y), where pi / 2 in Q60 is mpi_29 << 30
+		res = (int64(mpi_29) << 30) - res;
+	}
+	if (x.bits < 0) {
+		// second quadrant: pi - angle
+		res = (int64(mpi_29) << 31) - res;
+	}
+	static if (useRounding) {
+		res += res & (int64(1) << 59 - precision);
+	}
+	res >>= 60 - precision;
+	return bits(y.bits < 0 ? -res : res);
+}
 
 /// Returns the secant of the radian argument `x`
 // sec(x) = 1 / cos(x)
+// Special cases:
+//  * sec(NaN) = NaN
+//  * sec(±Inf) = NaN
+//  - sec(0) = 1
+//  * sec(±pi/2 + k*pi) = ±Inf if the result overflows
 static Fixed32 sec(Fixed32 x) { return x.cos().inv(); }
 
 /// Returns the inverse secant of the radian argument `x`
 // Special cases:
-//  - asec(±0) = Inf
+//  * asec(x) = NaN if -1 < x < 1, including zero and NaN
+//  * asec(±Inf) = pi/2
+//  - asec(1) = 0
+//  - asec(-1) = pi
 // asec(x) = acos(1 / x)
 static Fixed32 asec(Fixed32 x) {
-	if (x.bits == 0) {
+	if (x.isUndefined() || (x.bits < one && x.bits > -one)) {
+		static if (struct(Fixed32.overflow) == function) {
+			return Fixed32.overflow(0, "asec", x);
+		}
 		return bits(nan);
+	}
+	if (x.isInfinity()) {
+		// asec(±inf) = acos(0)
+		return bits(halfPi);
+	}
+	if (x.bits == 0) {
+		return bits(inf);
 	}
 	return x.inv().acos();
 }
@@ -512,11 +799,23 @@ static Fixed32 sech(Fixed32 x) { return x.cosh().inv(); }
 
 /// Returns the inverse hyperbolic secant of the radian argument `x`
 // Special cases:
-//  - asech(±0) = Inf
+//  * asech(0) = +Inf
 //  * asech(1) = 0
+//  * asech(x < 0) = NaN
+//  * asech(x > 1) = NaN
+//  * asech(NaN) = NaN
 // asech(x) = ln((sqrt(1 - x * x) + 1) / x)
 static Fixed32 asech(Fixed32 x) {
-	if (x.bits == 0) {
+	if (x.bits <= 0 || x.bits > one) {
+		static if (struct(Fixed32.overflow) == function) {
+			if (x.bits == 0) {
+				return Fixed32.overflow(inf, "asech(0)", x);
+			}
+			return Fixed32.overflow(0, "asech.args", x);
+		}
+		if (x.bits == 0) {
+			return bits(inf);
+		}
 		return bits(nan);
 	}
 	if (x.bits == one) {
@@ -528,13 +827,29 @@ static Fixed32 asech(Fixed32 x) {
 
 /// Returns the cosecant of the radian argument `x`
 // csc(x) = 1 / sin(x)
+// Special cases:
+//  * csc(±Inf) = NaN
+//  * csc(NaN) = NaN
+//  * csc(k*pi) = ±Inf if the result overflows
 static Fixed32 csc(Fixed32 x) { return x.sin().inv(); }
 
 /// Returns the inverse cosecant of the radian argument `x`
 // Special cases:
-//  - acsc(±0) = Inf
+//  * acsc(x) = NaN if -1 < x < 1, including zero and NaN
+//  * acsc(±Inf) = 0
+//  - acsc(1) = pi/2
+//  - acsc(-1) = -pi/2
 // acsc(x) = asin(1 / x)
 static Fixed32 acsc(Fixed32 x) {
+	if (x.isUndefined() || (x.bits < one && x.bits > -one)) {
+			static if (struct(Fixed32.overflow) == function) {
+				return Fixed32.overflow(0, "acsc", x);
+			}
+			return bits(nan);
+	}
+	if (x.isInfinity()) {
+		return bits(0);
+	}
 	if (x.bits == 0) {
 		return bits(nan);
 	}
@@ -543,15 +858,36 @@ static Fixed32 acsc(Fixed32 x) {
 
 /// Returns the hyperbolic cosecant of the radian argument `x`
 // csch(x) = 1 / sinh(x)
+// Special cases:
+//  * csch(NaN) = NaN
+//  * csch(0) = +Inf
+//  * csch(±Inf) = 0
 static Fixed32 csch(Fixed32 x) { return x.sinh().inv(); }
 
 /// Returns the inverse hyperbolic cosecant of the radian argument `x`
 // Special cases:
-//  - acsch(±0) = Inf
+//  * acsch(0) = +Inf
+//  * acsch(NaN) = NaN
+//  * acsch(±Inf) = 0
 // acsch(x > 0) = ln((1 + sqrt(1 + x * x)) / x)
 // acsch(x < 0) = ln((1 - sqrt(1 + x * x)) / x)
 // = -acsch(-x)
 static Fixed32 acsch(Fixed32 x) {
+	if (x.bits == -x.bits) {
+		static if (struct(Fixed32.overflow) == function) {
+			if (x.bits == 0) {
+				return Fixed32.overflow(inf, "acsch(0)", x);
+			}
+			return Fixed32.overflow(0, "acsch.args", x);
+		}
+		if (x.bits == 0) {
+			return bits(inf);
+		}
+		return bits(nan);
+	}
+	if (x.isInfinity()) {
+		return bits(0);
+	}
 	if (x.bits == 0) {
 		return bits(nan);
 	}
@@ -565,28 +901,77 @@ static Fixed32 acsch(Fixed32 x) {
 
 /// Returns the cotangent of the radian argument `x`
 // cot(x) = 1 / tan(x)
-static Fixed32 cot(Fixed32 x) { return x.tan().invSat(); }
+// Special cases:
+//  * cot(0) = +Inf
+//  * cot(±Inf) = NaN
+//  * cot(NaN) = NaN
+static Fixed32 cot(Fixed32 x) {
+	if (!x.isFinite()) {
+		return x.tan();
+	}
+	if (x.bits == 0) {
+		static if (struct(Fixed32.overflow) == function) {
+			return Fixed32.overflow(inf, "cot(0)", x);
+		}
+		return bits(inf);
+	}
+	return x.tan().invSat();
+}
 
 /// Returns the inverse cotangent of the radian argument `x`
 // Special cases:
-//  - acot(±0) = pi / 2
+//  * acot(0) = pi / 2
+//  * acot(NaN) = NaN
+//  * acot(±Inf) = 0
+//  - acot(1) = pi/4
+//  - acot(-1) = -pi/4
 // acot(x) = atan(1 / x)
 static Fixed32 acot(Fixed32 x) {
+	if (x.bits == -x.bits) {
+		if (x.bits == 0) {
+			return bits(halfPi);
+		}
+		return x;
+	}
+	if (x.isInfinity()) {
+		return bits(0);
+	}
 	if (x.bits == 0) {
 		return bits(halfPi);
 	}
+
 	return x.inv().atan();
 }
 
 /// Returns the hyperbolic cotangent of the radian argument `x`
 // coth(x) = 1 / tanh(x)
+// Special cases:
+//  * coth(NaN) = NaN
+//  * coth(0) = +Inf
+//  * coth(±Inf) = ±1
 static Fixed32 coth(Fixed32 x) { return x.tanh().inv(); }
 
 /// Returns the inverse hyperbolic cotangent of the radian argument `x`
 // Special cases:
-//  - acoth(±1) = ±Inf
+//  * acoth(±1) = ±Inf
+//  * acoth(-1 < x < 1) = NaN
+//  * acoth(NaN) = NaN
+//  * acoth(±Inf) = 0
 // acoth(x) = ln((x + 1) / (x - 1)) / 2
 static Fixed32 acoth(Fixed32 x) {
+	if (x.isUndefined() || (x.bits <= one && x.bits >= -one)) {
+		static if (struct(Fixed32.overflow) == function) {
+			if (x.bits == one || x.bits == -one) {
+				return Fixed32.overflow(x.bits, "acoth(±1)", x);
+			}
+			return Fixed32.overflow(0, "acoth.args", x);
+		}
+		return bits(x.bits < 0 ? -inf : inf);
+	}
+	if (x.isInfinity()) {
+		return bits(0);
+	}
+
 	if (x.bits == one) {
 		return bits(nan);
 	}
@@ -595,26 +980,3 @@ static Fixed32 acoth(Fixed32 x) {
 	}
 	return ln(x.add(1).divSat(x.add(-1))).div(2);
 }
-
-
-/*todo:/// Returns the inverse tangent of `y / x`
-static Fixed32 atan2(Fixed32 y, Fixed32 x) {
-	// Special cases (in order):
-	//  * atan2(y, NaN) = NaN
-	//  * atan2(NaN, x) = NaN
-	//  * atan2(+0, x>=0) = +0
-	//  * atan2(-0, x>=0) = -0
-	//  * atan2(+0, x<=-0) = +Pi
-	//  * atan2(-0, x<=-0) = -Pi
-	//  * atan2(y>0, 0) = +Pi/2
-	//  * atan2(y<0, 0) = -Pi/2
-	//  * atan2(+Inf, +Inf) = +Pi/4
-	//  * atan2(-Inf, +Inf) = -Pi/4
-	//  * atan2(+Inf, -Inf) = 3Pi/4
-	//  * atan2(-Inf, -Inf) = -3Pi/4
-	//  * atan2(y, +Inf) = 0
-	//  * atan2(y>0, -Inf) = +Pi
-	//  * atan2(y<0, -Inf) = -Pi
-	//  * atan2(+Inf, x) = +Pi/2
-	//  * atan2(-Inf, x) = -Pi/2
-}*/

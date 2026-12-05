@@ -1,0 +1,527 @@
+// test the special values, which have no floating point equivalent, or are not covered by the comparison above
+static struct Special {
+	static Fixed32 zero! = Fixed32.bits(0);
+	static Fixed32 ulp! = Fixed32.bits(1);
+	static Fixed32 nUlp! = Fixed32.bits(-1);
+	static Fixed32 half! = Fixed32.bits(Fixed32.half);
+	static Fixed32 one! = Fixed32.bits(Fixed32.one);
+	static Fixed32 nOne! = Fixed32.bits(-Fixed32.one);
+	static Fixed32 two! = Fixed32.bits(Fixed32.one * 2);
+	static Fixed32 nan! = Fixed32.bits(Fixed32.nan);
+	static Fixed32 inf! = Fixed32.bits(Fixed32.inf);
+	static Fixed32 nInf! = Fixed32.bits(-Fixed32.inf);
+	static Fixed32 max! = Fixed32.bits(Fixed32.inf - 1);
+	static Fixed32 min! = Fixed32.bits(1 - Fixed32.inf);
+	inline hasInf = Fixed32.inf != Fixed32.nan;
+
+	inline assert(bool condition, char message[*], variant details...) = void(condition ? void(0) : raise(raise.abort, 0, message, ...details));
+
+	inline assert(bool condition) = assert(condition, "assertion failed");
+	inline assertEqual(int32 expected, int32 returned, char message[*]) = assert(expected == returned, message, expected, returned);
+	inline assertBits(int32 expected, Fixed32 returned, char func[*]) = assertEqual(expected, returned.bits(), func);
+	inline assertBits(Fixed32 expected, Fixed32 returned, char func[*]) = assertEqual(expected.bits(), returned.bits(), func);
+	inline assertCompare(int32 expected, Fixed32 x, Fixed32 y) = assertEqual(expected, Fixed32.compare(x, y), "compare(x, y)");
+}
+
+// floating-point conversions
+Special.assertBits(Fixed32.nan, Fixed32(Float64.nan), "Fixed32(nan)");
+Special.assertBits(Fixed32.inf, Fixed32(Float64.inf), "Fixed32(+inf)");
+Special.assertBits(-Fixed32.inf, Fixed32(-Float64.inf), "Fixed32(-inf)");
+Special.assertBits(Fixed32.inf, Fixed32(1e100), "Fixed32(large positive)");
+Special.assertBits(-Fixed32.inf, Fixed32(-1e100), "Fixed32(large negative)");
+
+// special value checks
+Special.assert(Special.nan.isUndefined());
+Special.assert(!Special.nan.isInfinity());
+Special.assert(!Special.nan.isFinite());
+
+static if (Special.hasInf) {
+Special.assert(Special.inf.isInfinity());
+Special.assert(Special.inf.isPosInf());
+Special.assert(!Special.inf.isNegInf());
+Special.assert(!Special.inf.isUndefined());
+}
+Special.assert(!Special.inf.isFinite());
+
+static if (Special.hasInf) {
+Special.assert(Special.nInf.isInfinity());
+Special.assert(Special.nInf.isNegInf());
+Special.assert(!Special.nInf.isPosInf());
+Special.assert(!Special.nInf.isUndefined());
+}
+Special.assert(!Special.nInf.isFinite());
+
+Special.assert(!Special.max.isUndefined());
+Special.assert(!Special.max.isInfinity());
+Special.assert(Special.max.isFinite());
+
+Special.assert(!Special.min.isUndefined());
+Special.assert(!Special.min.isInfinity());
+Special.assert(Special.min.isFinite());
+
+Special.assert(!Special.one.isUndefined());
+Special.assert(!Special.one.isInfinity());
+Special.assert(Special.one.isFinite());
+
+Special.assert(!Special.zero.isUndefined());
+Special.assert(!Special.zero.isInfinity());
+Special.assert(Special.zero.isFinite());
+
+Special.assert(!Special.ulp.isUndefined());
+Special.assert(!Special.ulp.isInfinity());
+Special.assert(Special.ulp.isFinite());
+
+Special.assert(!Special.nUlp.isUndefined());
+Special.assert(!Special.nUlp.isInfinity());
+Special.assert(Special.nUlp.isFinite());
+
+Special.assert(!Special.nOne.isUndefined());
+Special.assert(!Special.nOne.isInfinity());
+Special.assert(Special.nOne.isFinite());
+
+static if (Special.hasInf) {
+Special.assert(float64(Special.inf) == Float64.inf);
+Special.assert(float64(Special.nInf) == -Float64.inf);
+}
+
+// comparison checks
+Special.assertCompare(Fixed32.nan, Special.nan, Special.nan);
+Special.assertCompare(Fixed32.nan, Special.nan, Special.zero);
+Special.assertCompare(Fixed32.nan, Special.zero, Special.nan);
+Special.assertCompare(Fixed32.nan, Special.inf, Special.nan);
+Special.assertCompare(Fixed32.nan, Special.nan, Special.nInf);
+Special.assertCompare(0, Special.zero, Special.zero);
+Special.assertCompare(0, Special.one, Special.one);
+static if (Special.hasInf) {
+Special.assertCompare(0, Special.inf, Special.inf);
+Special.assertCompare(0, Special.nInf, Special.nInf);
+}
+Special.assertCompare(-1, Special.zero, Special.ulp);
+Special.assertCompare(1, Special.zero, Special.nUlp);
+static if (Special.hasInf) {
+Special.assertCompare(-1, Special.nInf, Special.min);
+Special.assertCompare(1, Special.inf, Special.max);
+Special.assertCompare(-1, Special.nInf, Special.inf);
+Special.assertCompare(1, Special.inf, Special.nInf);
+}
+Special.assertCompare(-1, Special.min, Special.max);
+Special.assertCompare(1, Special.max, Special.min);
+Special.assertCompare(0, Special.max, Special.max);
+
+// operation checks
+
+// negation
+Special.assertBits(Fixed32.nan, Fixed32.neg(Special.nan), "neg(nan)");
+Special.assertBits(-Fixed32.inf, Fixed32.neg(Special.inf), "neg(+inf)");
+Special.assertBits(Fixed32.inf, Fixed32.neg(Special.nInf), "neg(-inf)");
+Special.assertBits(0, Fixed32.neg(Special.zero), "neg(0)");
+
+// add
+Special.assertBits(Fixed32.nan, Fixed32.add(Special.nan, Special.one), "add(nan, 1)");
+Special.assertBits(Fixed32.nan, Fixed32.add(Special.one, Special.nan), "add(1, nan)");
+Special.assertBits(Fixed32.nan, Fixed32.add(Special.inf, Special.nInf), "add(+inf, -inf)");
+Special.assertBits(Fixed32.nan, Fixed32.add(Special.nInf, Special.inf), "add(-inf, +inf)");
+Special.assertBits(Fixed32.inf, Fixed32.add(Special.inf, Special.inf), "add(+inf, +inf)");
+Special.assertBits(-Fixed32.inf, Fixed32.add(Special.nInf, Special.nInf), "add(-inf, -inf)");
+Special.assertBits(Fixed32.inf, Fixed32.add(Special.inf, Special.min), "add(+inf, min)");
+Special.assertBits(-Fixed32.inf, Fixed32.add(Special.nInf, Special.max), "add(-inf, max)");
+Special.assertBits(Fixed32.inf, Fixed32.add(Special.max, Special.max), "add(max, max)");
+Special.assertBits(Fixed32.inf, Fixed32.add(Special.max, Special.ulp), "add(max, ulp)");
+Special.assertBits(-Fixed32.inf, Fixed32.add(Special.min, Special.min), "add(min, min)");
+
+// sub
+Special.assertBits(Fixed32.nan, Fixed32.sub(Special.nan, Special.one), "sub(nan, 1)");
+Special.assertBits(Fixed32.nan, Fixed32.sub(Special.one, Special.nan), "sub(1, nan)");
+Special.assertBits(Fixed32.nan, Fixed32.sub(Special.inf, Special.inf), "sub(+inf, +inf)");
+Special.assertBits(Fixed32.nan, Fixed32.sub(Special.nInf, Special.nInf), "sub(-inf, -inf)");
+Special.assertBits(Fixed32.inf, Fixed32.sub(Special.inf, Special.min), "sub(+inf, min)");
+Special.assertBits(Fixed32.inf, Fixed32.sub(Special.zero, Special.nInf), "sub(0, -inf)");
+Special.assertBits(-Fixed32.inf, Fixed32.sub(Special.min, Special.ulp), "sub(min, ulp)");
+
+// mul
+Special.assertBits(Fixed32.nan, Fixed32.mul(Special.nan, Special.zero), "mul(nan, 0)");
+Special.assertBits(Fixed32.nan, Fixed32.mul(Special.one, Special.nan), "mul(1, nan)");
+Special.assertBits(Fixed32.nan, Fixed32.mul(Special.inf, Special.zero), "mul(+inf, 0)");
+Special.assertBits(Fixed32.inf, Fixed32.mul(Special.inf, Special.ulp), "mul(+inf, ulp)");
+Special.assertBits(-Fixed32.inf, Fixed32.mul(Special.inf, Special.nInf), "mul(+inf, -inf)");
+Special.assertBits(Fixed32.inf, Fixed32.mul(Special.max, Special.max), "mul(max, max)");
+Special.assertBits(-Fixed32.inf, Fixed32.mul(Special.max, Special.min), "mul(max, min)");
+
+// div
+Special.assertBits(Fixed32.nan, Fixed32.div(Special.nan, Special.one), "div(nan, 1)");
+Special.assertBits(Fixed32.nan, Fixed32.div(Special.one, Special.nan), "div(1, nan)");
+Special.assertBits(Fixed32.nan, Fixed32.div(Special.zero, Special.nan), "div(0, nan)");
+Special.assertBits(Fixed32.nan, Fixed32.div(Special.zero, Special.zero), "div(0, 0)");
+Special.assertBits(Fixed32.nan, Fixed32.div(Special.inf, Special.nInf), "div(+inf, -inf)");
+//Special.assertBits(1, Fixed32.div(Special.min, Int32.min), "div(min, int32.min)");
+static if (Special.hasInf) {
+Special.assertBits(0, Fixed32.div(Special.max, Special.inf), "div(max, +inf)");
+Special.assertBits(0, Fixed32.div(Special.min, Special.nInf), "div(min, -inf)");
+Special.assertBits(-Fixed32.inf, Fixed32.div(Special.inf, Special.nUlp), "div(+inf, -ulp)");
+Special.assertBits(-Fixed32.inf, Fixed32.div(Special.nInf, Special.ulp), "div(-inf, ulp)");
+}
+Special.assertBits(Fixed32.inf, Fixed32.div(Special.one, Special.zero), "div(1, 0)");
+Special.assertBits(-Fixed32.inf, Fixed32.div(Special.nOne, Special.zero), "div(-1, 0)");
+
+// rem
+Special.assertBits(Fixed32.nan, Fixed32.rem(Special.nan, Special.one), "rem(nan, 1)");
+Special.assertBits(Fixed32.nan, Fixed32.rem(Special.one, Special.nan), "rem(1, nan)");
+Special.assertBits(Fixed32.nan, Fixed32.rem(Special.one, Special.zero), "rem(1, 0)");
+Special.assertBits(Fixed32.nan, Fixed32.rem(Special.inf, Special.one), "rem(+inf, 1)");
+static if (Special.hasInf) {
+Special.assertBits(Special.one, Fixed32.rem(Special.one, Special.inf), "rem(1, +inf)");
+}
+
+// inv
+Special.assertBits(Fixed32.nan, Fixed32.inv(Special.nan), "inv(nan)");
+Special.assertBits(Fixed32.inf, Fixed32.inv(Special.zero), "inv(0)");
+static if (Special.hasInf) {
+Special.assertBits(0, Fixed32.inv(Special.inf), "inv(+inf)");
+Special.assertBits(0, Fixed32.inv(Special.nInf), "inv(-inf)");
+}
+Special.assertBits(Fixed32.inf, Fixed32.inv(Special.ulp), "inv(ulp)");
+
+// fract
+Special.assertBits(Fixed32.nan, Fixed32.fract(Special.nan), "fract(nan)");
+Special.assertBits(Fixed32.nan, Fixed32.fract(Special.inf), "fract(+inf)");
+Special.assertBits(Fixed32.nan, Fixed32.fract(Special.nInf), "fract(-inf)");
+Special.assertBits(0, Fixed32.fract(Special.zero), "fract(0)");
+
+// floor
+Special.assertBits(Fixed32.nan, Fixed32.floor(Special.nan), "floor(nan)");
+Special.assertBits(Fixed32.inf, Fixed32.floor(Special.inf), "floor(+inf)");
+Special.assertBits(-Fixed32.inf, Fixed32.floor(Special.min), "floor(min)");
+
+// ceil
+Special.assertBits(Fixed32.nan, Fixed32.ceil(Special.nan), "ceil(nan)");
+Special.assertBits(-Fixed32.inf, Fixed32.ceil(Special.nInf), "ceil(-inf)");
+Special.assertBits(Fixed32.inf, Fixed32.ceil(Special.max), "ceil(max)");
+
+// round
+Special.assertBits(Fixed32.nan, Fixed32.round(Special.nan), "round(nan)");
+Special.assertBits(Fixed32.inf, Fixed32.round(Special.inf), "round(+inf)");
+Special.assertBits(-Fixed32.inf, Fixed32.round(Special.nInf), "round(-inf)");
+Special.assertBits(Fixed32.inf, Fixed32.round(Special.max), "round(max)");
+Special.assertBits(-Fixed32.inf, Fixed32.round(Special.min), "round(min)");
+
+// log2
+Special.assertBits(Fixed32.inf, Fixed32.log2(Special.inf), "log2(+inf)");
+Special.assertBits(-Fixed32.inf, Fixed32.log2(Special.zero), "log2(0)");
+Special.assertBits(Fixed32.nan, Fixed32.log2(Special.nUlp), "log2(x < 0)");
+Special.assertBits(Fixed32.nan, Fixed32.log2(Special.nan), "log2(nan)");
+Special.assertBits(0, Fixed32.log2(Special.one), "log2(1)");
+Special.assertBits(Fixed32.one, Fixed32.log2(Special.two), "log2(2)");
+
+// ln
+Special.assertBits(Fixed32.inf, Fixed32.ln(Special.inf), "ln(+inf)");
+Special.assertBits(-Fixed32.inf, Fixed32.ln(Special.zero), "ln(0)");
+Special.assertBits(Fixed32.nan, Fixed32.ln(Special.nUlp), "ln(x < 0)");
+Special.assertBits(Fixed32.nan, Fixed32.ln(Special.nan), "ln(nan)");
+Special.assertBits(0, Fixed32.ln(Special.one), "ln(1)");
+
+// log
+Special.assertBits(Fixed32.nan, Fixed32.log(Special.nan, Special.one), "log(nan, 1)");
+Special.assertBits(Fixed32.nan, Fixed32.log(Special.one, Special.nan), "log(1, nan)");
+Special.assertBits(Fixed32.nan, Fixed32.log(Special.nUlp, Special.two), "log(x < 0, 2)");
+Special.assertBits(Fixed32.nan, Fixed32.log(Special.two, Special.nUlp), "log(2, y < 0)");
+Special.assertBits(Fixed32.nan, Fixed32.log(Special.zero, Special.zero), "log(0, 0)");
+Special.assertBits(Fixed32.nan, Fixed32.log(Special.zero, Special.inf), "log(0, +inf)");
+Special.assertBits(Fixed32.nan, Fixed32.log(Special.inf, Special.zero), "log(+inf, 0)");
+Special.assertBits(Fixed32.nan, Fixed32.log(Special.inf, Special.inf), "log(+inf, +inf)");
+Special.assertBits(Fixed32.nan, Fixed32.log(Special.one, Special.one), "log(1, 1)");
+Special.assertBits(Fixed32.inf, Fixed32.log(Special.zero, Special.half), "log(0, 1/2)");
+Special.assertBits(-Fixed32.inf, Fixed32.log(Special.zero, Special.two), "log(0, 2)");
+Special.assertBits(-Fixed32.inf, Fixed32.log(Special.inf, Special.half), "log(+inf, 1/2)");
+Special.assertBits(Fixed32.inf, Fixed32.log(Special.inf, Special.two), "log(+inf, 2)");
+Special.assertBits(Fixed32.inf, Fixed32.log(Special.two, Special.one), "log(2, 1)");
+Special.assertBits(-Fixed32.inf, Fixed32.log(Special.half, Special.one), "log(1/2, 1)");
+Special.assertBits(0, Fixed32.log(Special.two, Special.zero), "log(2, 0)");
+static if (Special.hasInf) {
+Special.assertBits(0, Fixed32.log(Special.two, Special.inf), "log(2, +inf)");
+}
+Special.assertBits(0, Fixed32.log(Special.one, Special.two), "log(1, 2)");
+
+// exp2
+Special.assertBits(Fixed32.inf, Fixed32.exp2(Special.inf), "exp2(+inf)");
+Special.assertBits(Fixed32.nan, Fixed32.exp2(Special.nan), "exp2(nan)");
+static if (Special.hasInf) {
+Special.assertBits(0, Fixed32.exp2(Special.nInf), "exp2(-inf)");
+}
+Special.assertBits(Fixed32.inf, Fixed32.exp2(Special.max), "exp2(max)");
+Special.assertBits(0, Fixed32.exp2(Special.min), "exp2(min)");
+Special.assertBits(Special.one, Fixed32.exp2(Special.zero), "exp2(0)");
+
+// exp
+Special.assertBits(Fixed32.inf, Fixed32.exp(Special.inf), "exp(+inf)");
+Special.assertBits(Fixed32.nan, Fixed32.exp(Special.nan), "exp(nan)");
+static if (Special.hasInf) {
+Special.assertBits(0, Fixed32.exp(Special.nInf), "exp(-inf)");
+}
+Special.assertBits(Fixed32.inf, Fixed32.exp(Special.max), "exp(max)");
+Special.assertBits(0, Fixed32.exp(Special.min), "exp(min)");
+Special.assertBits(Special.one, Fixed32.exp(Special.zero), "exp(0)");
+
+// sqrt
+Special.assertBits(Fixed32.inf, Fixed32.sqrt(Special.inf), "sqrt(+inf)");
+Special.assertBits(0, Fixed32.sqrt(Special.zero), "sqrt(0)");
+Special.assertBits(Fixed32.nan, Fixed32.sqrt(Special.nUlp), "sqrt(x < 0)");
+Special.assertBits(Fixed32.nan, Fixed32.sqrt(Special.nInf), "sqrt(-inf)");
+Special.assertBits(Fixed32.nan, Fixed32.sqrt(Special.nan), "sqrt(nan)");
+Special.assertBits(Special.one, Fixed32.sqrt(Special.one), "sqrt(1)");
+
+// pow
+Special.assertBits(Special.one, Fixed32.pow(Special.nan, Special.zero), "pow(nan, 0)");
+Special.assertBits(Special.one, Fixed32.pow(Special.nOne, Special.zero), "pow(-1, 0)");
+Special.assertBits(Special.one, Fixed32.pow(Special.one, Special.nan), "pow(1, nan)");
+Special.assertBits(Special.nOne, Fixed32.pow(Special.nOne, Special.one), "pow(-1, 1)");
+Special.assertBits(Fixed32.nan, Fixed32.pow(Special.nan, Special.one), "pow(nan, 1)");
+Special.assertBits(Fixed32.nan, Fixed32.pow(Special.two, Special.nan), "pow(2, nan)");
+static if (Special.hasInf) {
+Special.assertBits(Fixed32.inf, Fixed32.pow(Special.zero, Special.nInf), "pow(0, y < 0)");
+Special.assertBits(0, Fixed32.pow(Special.zero, Special.inf), "pow(0, y > 0)");
+Special.assertBits(Special.one, Fixed32.pow(Special.nOne, Special.inf), "pow(-1, +inf)");
+Special.assertBits(Special.one, Fixed32.pow(Special.nOne, Special.nInf), "pow(-1, -inf)");
+Special.assertBits(Fixed32.inf, Fixed32.pow(Special.two, Special.inf), "pow(|x| > 1, +inf)");
+Special.assertBits(0, Fixed32.pow(Special.two, Special.nInf), "pow(|x| > 1, -inf)");
+Special.assertBits(0, Fixed32.pow(Special.half, Special.inf), "pow(|x| < 1, +inf)");
+Special.assertBits(Fixed32.inf, Fixed32.pow(Special.half, Special.nInf), "pow(|x| < 1, -inf)");
+Special.assertBits(Fixed32.inf, Fixed32.pow(Special.inf, Special.one), "pow(+inf, y > 0)");
+Special.assertBits(0, Fixed32.pow(Special.inf, Special.nOne), "pow(+inf, y < 0)");
+Special.assertBits(-Fixed32.inf, Fixed32.pow(Special.nInf, Special.one), "pow(-inf, odd y)");
+Special.assertBits(Fixed32.inf, Fixed32.pow(Special.nInf, Special.two), "pow(-inf, even y)");
+Special.assertBits(0, Fixed32.pow(Special.nInf, Special.nOne), "pow(-inf, y < 0)");
+}
+Special.assertBits(Fixed32.nan, Fixed32.pow(Special.nOne, Special.half), "pow(finite x < 0, non-integer y)");
+
+// degrees
+Special.assertBits(Fixed32.nan, Fixed32.degrees(Special.nan), "degrees(nan)");
+Special.assertBits(Fixed32.inf, Fixed32.degrees(Special.inf), "degrees(+inf)");
+Special.assertBits(-Fixed32.inf, Fixed32.degrees(Special.nInf), "degrees(-inf)");
+Special.assertBits(Fixed32.inf, Fixed32.degrees(Special.max), "degrees(max) overflow");
+Special.assertBits(-Fixed32.inf, Fixed32.degrees(Special.min), "degrees(min) overflow");
+Special.assertBits(0, Fixed32.degrees(Special.zero), "degrees(0)");
+
+// radians
+Special.assertBits(Fixed32.nan, Fixed32.radians(Special.nan), "radians(nan)");
+Special.assertBits(Fixed32.inf, Fixed32.radians(Special.inf), "radians(+inf)");
+Special.assertBits(-Fixed32.inf, Fixed32.radians(Special.nInf), "radians(-inf)");
+Special.assertBits(0, Fixed32.radians(Special.zero), "radians(0)");
+
+// sin
+Special.assertBits(Fixed32.nan, Fixed32.sin(Special.nan), "sin(nan)");
+Special.assertBits(Fixed32.nan, Fixed32.sin(Special.inf), "sin(+inf)");
+Special.assertBits(Fixed32.nan, Fixed32.sin(Special.nInf), "sin(-inf)");
+Special.assertBits(0, Fixed32.sin(Special.zero), "sin(0)");
+
+// cos
+Special.assertBits(Fixed32.nan, Fixed32.cos(Special.nan), "cos(nan)");
+Special.assertBits(Fixed32.nan, Fixed32.cos(Special.inf), "cos(+inf)");
+Special.assertBits(Fixed32.nan, Fixed32.cos(Special.nInf), "cos(-inf)");
+Special.assertBits(Special.one, Fixed32.cos(Special.zero), "cos(0)");
+
+// tan
+Special.assertBits(Fixed32.nan, Fixed32.tan(Special.nan), "tan(nan)");
+Special.assertBits(Fixed32.nan, Fixed32.tan(Special.inf), "tan(+inf)");
+Special.assertBits(Fixed32.nan, Fixed32.tan(Special.nInf), "tan(-inf)");
+Special.assertBits(Fixed32.inf, Fixed32.tan(Fixed32.bits(Fixed32.halfPi)), "tan(pi/2) overflow");
+Special.assertBits(0, Fixed32.tan(Special.zero), "tan(0)");
+
+// asin
+Special.assertBits(Fixed32.nan, Fixed32.asin(Special.nan), "asin(nan)");
+Special.assertBits(Fixed32.nan, Fixed32.asin(Fixed32.add(Special.one, Special.ulp)), "asin(x > 1)");
+Special.assertBits(Fixed32.nan, Fixed32.asin(Special.inf), "asin(+inf)");
+Special.assertBits(Fixed32.nan, Fixed32.asin(Fixed32.sub(Special.nOne, Special.ulp)), "asin(x < -1)");
+Special.assertBits(Fixed32.nan, Fixed32.asin(Special.nInf), "asin(-inf)");
+Special.assertBits(0, Fixed32.asin(Special.zero), "asin(0)");
+Special.assertBits(Fixed32.pi / 6, Fixed32.asin(Special.half), "asin(1/2)");
+Special.assertBits(-Fixed32.pi / 6, Fixed32.asin(Fixed32.neg(Special.half)), "asin(-1/2)");
+Special.assertBits(Fixed32.halfPi, Fixed32.asin(Special.one), "asin(1)");
+Special.assertBits(-Fixed32.halfPi, Fixed32.asin(Special.nOne), "asin(-1)");
+
+// acos
+Special.assertBits(Fixed32.nan, Fixed32.acos(Special.nan), "acos(nan)");
+Special.assertBits(Fixed32.nan, Fixed32.acos(Fixed32.add(Special.one, Special.ulp)), "acos(x > 1)");
+Special.assertBits(Fixed32.nan, Fixed32.acos(Special.inf), "acos(+inf)");
+Special.assertBits(Fixed32.nan, Fixed32.acos(Fixed32.sub(Special.nOne, Special.ulp)), "acos(x < -1)");
+Special.assertBits(Fixed32.nan, Fixed32.acos(Special.nInf), "acos(-inf)");
+Special.assertBits(Fixed32.halfPi, Fixed32.acos(Special.zero), "acos(0)");
+Special.assertBits(0, Fixed32.acos(Special.one), "acos(1)");
+Special.assertBits(Fixed32.pi, Fixed32.acos(Special.nOne), "acos(-1)");
+Special.assertBits(Fixed32.pi / 3, Fixed32.acos(Special.half), "acos(1/2)");
+//Special.assertBits(2 * Fixed32.pi / 3, Fixed32.acos(Fixed32.neg(Special.half)), "acos(-1/2)");
+
+// atan
+Special.assertBits(Fixed32.nan, Fixed32.atan(Special.nan), "atan(nan)");
+static if (Special.hasInf) {
+Special.assertBits(Fixed32.halfPi, Fixed32.atan(Special.inf), "atan(+inf)");
+Special.assertBits(-Fixed32.halfPi, Fixed32.atan(Special.nInf), "atan(-inf)");
+}
+Special.assertBits(0, Fixed32.atan(Special.zero), "atan(0)");
+Special.assertBits(Fixed32.pi / 4 + 1, Fixed32.atan(Special.one), "atan(1)");
+Special.assertBits(-(Fixed32.pi / 4 + 1), Fixed32.atan(Special.nOne), "atan(-1)");
+
+// atan2
+Special.assertBits(Fixed32.nan, Fixed32.atan2(Special.one, Special.nan), "atan2(y, nan)");
+Special.assertBits(Fixed32.nan, Fixed32.atan2(Special.nan, Special.one), "atan2(nan, x)");
+Special.assertBits(0, Fixed32.atan2(Special.zero, Special.one), "atan2(0, x >= 0)");
+Special.assertBits(Fixed32.pi, Fixed32.atan2(Special.zero, Special.nOne), "atan2(0, x < 0)");
+Special.assertBits(Fixed32.halfPi, Fixed32.atan2(Special.one, Special.zero), "atan2(y > 0, 0)");
+Special.assertBits(-Fixed32.halfPi, Fixed32.atan2(Special.nOne, Special.zero), "atan2(y < 0, 0)");
+static if (Special.hasInf) {
+Special.assertBits(Fixed32.pi / 4 + 1, Fixed32.atan2(Special.inf, Special.inf), "atan2(+inf, +inf)");
+Special.assertBits(-(Fixed32.pi / 4 + 1), Fixed32.atan2(Special.nInf, Special.inf), "atan2(-inf, +inf)");
+Special.assertBits(3 * (Fixed32.pi / 4) + 2, Fixed32.atan2(Special.inf, Special.nInf), "atan2(+inf, -inf)");
+Special.assertBits(-(3 * (Fixed32.pi / 4) + 2), Fixed32.atan2(Special.nInf, Special.nInf), "atan2(-inf, -inf)");
+Special.assertBits(0, Fixed32.atan2(Special.one, Special.inf), "atan2(1, +inf)");
+Special.assertBits(Fixed32.pi, Fixed32.atan2(Special.one, Special.nInf), "atan2(finite y > 0, -inf)");
+Special.assertBits(-Fixed32.pi, Fixed32.atan2(Special.nOne, Special.nInf), "atan2(finite y < 0, -inf)");
+Special.assertBits(0, Fixed32.atan2(Special.nOne, Special.inf), "atan2(-1, +inf)");
+Special.assertBits(Fixed32.halfPi, Fixed32.atan2(Special.inf, Special.one), "atan2(+inf, finite x)");
+Special.assertBits(-Fixed32.halfPi, Fixed32.atan2(Special.nInf, Special.one), "atan2(-inf, finite x)");
+}
+
+// sinh
+Special.assertBits(Fixed32.nan, Fixed32.sinh(Special.nan), "sinh(nan)");
+Special.assertBits(Fixed32.inf, Fixed32.sinh(Special.inf), "sinh(+inf)");
+Special.assertBits(-Fixed32.inf, Fixed32.sinh(Special.nInf), "sinh(-inf)");
+Special.assertBits(Fixed32.inf, Fixed32.sinh(Special.max), "sinh(max)");
+Special.assertBits(-Fixed32.inf, Fixed32.sinh(Special.min), "sinh(min)");
+Special.assertBits(0, Fixed32.sinh(Special.zero), "sinh(0)");
+
+// cosh
+Special.assertBits(Fixed32.nan, Fixed32.cosh(Special.nan), "cosh(nan)");
+Special.assertBits(Fixed32.inf, Fixed32.cosh(Special.inf), "cosh(+inf)");
+Special.assertBits(Fixed32.inf, Fixed32.cosh(Special.nInf), "cosh(-inf)");
+Special.assertBits(Fixed32.inf, Fixed32.cosh(Special.max), "cosh(max)");
+Special.assertBits(Special.one, Fixed32.cosh(Special.zero), "cosh(0)");
+
+// tanh
+Special.assertBits(Fixed32.nan, Fixed32.tanh(Special.nan), "tanh(nan)");
+static if (Special.hasInf) {
+Special.assertBits(Special.one, Fixed32.tanh(Special.inf), "tanh(+inf)");
+Special.assertBits(Special.nOne, Fixed32.tanh(Special.nInf), "tanh(-inf)");
+}
+Special.assertBits(0, Fixed32.tanh(Special.zero), "tanh(0)");
+Special.assertBits(Special.one, Fixed32.tanh(Special.max), "tanh(max)");
+Special.assertBits(Special.nOne, Fixed32.tanh(Special.min), "tanh(min)");
+
+// asinh
+Special.assertBits(Fixed32.nan, Fixed32.asinh(Special.nan), "asinh(nan)");
+Special.assertBits(Fixed32.inf, Fixed32.asinh(Special.inf), "asinh(+inf)");
+Special.assertBits(-Fixed32.inf, Fixed32.asinh(Special.nInf), "asinh(-inf)");
+Special.assertBits(0, Fixed32.asinh(Special.zero), "asinh(0)");
+
+// acosh
+Special.assertBits(Fixed32.nan, Fixed32.acosh(Special.zero), "acosh(x < 1)");
+Special.assertBits(Fixed32.nan, Fixed32.acosh(Special.nInf), "acosh(-inf)");
+Special.assertBits(0, Fixed32.acosh(Special.one), "acosh(1)");
+Special.assertBits(Fixed32.inf, Fixed32.acosh(Special.inf), "acosh(+inf)");
+Special.assertBits(Fixed32.nan, Fixed32.acosh(Special.nan), "acosh(nan)");
+
+// atanh
+Special.assertBits(0, Fixed32.atanh(Special.zero), "atanh(0)");
+Special.assertBits(Fixed32.inf, Fixed32.atanh(Special.one), "atanh(1)");
+Special.assertBits(-Fixed32.inf, Fixed32.atanh(Special.nOne), "atanh(-1)");
+Special.assertBits(Fixed32.nan, Fixed32.atanh(Fixed32.add(Special.one, Special.ulp)), "atanh(x > 1)");
+Special.assertBits(Fixed32.nan, Fixed32.atanh(Special.inf), "atanh(+inf)");
+Special.assertBits(Fixed32.nan, Fixed32.atanh(Fixed32.sub(Special.nOne, Special.ulp)), "atanh(x < -1)");
+Special.assertBits(Fixed32.nan, Fixed32.atanh(Special.nInf), "atanh(-inf)");
+Special.assertBits(Fixed32.nan, Fixed32.atanh(Special.nan), "atanh(nan)");
+
+// sec
+Special.assertBits(Fixed32.nan, Fixed32.sec(Special.nan), "sec(nan)");
+Special.assertBits(Fixed32.nan, Fixed32.sec(Special.inf), "sec(+inf)");
+Special.assertBits(Fixed32.nan, Fixed32.sec(Special.nInf), "sec(-inf)");
+Special.assertBits(Special.one, Fixed32.sec(Special.zero), "sec(0)");
+Special.assertBits(Fixed32.inf, Fixed32.sec(Fixed32.bits(Fixed32.halfPi)), "sec(pi/2) overflow");
+
+// asec
+Special.assertBits(Fixed32.nan, Fixed32.asec(Special.zero), "asec(0)");
+Special.assertBits(Fixed32.nan, Fixed32.asec(Special.nan), "asec(nan)");
+static if (Special.hasInf) {
+Special.assertBits(Fixed32.halfPi, Fixed32.asec(Special.inf), "asec(+inf)");
+}
+Special.assertBits(0, Fixed32.asec(Special.one), "asec(1)");
+Special.assertBits(Fixed32.pi, Fixed32.asec(Special.nOne), "asec(-1)");
+
+// sech
+Special.assertBits(Fixed32.nan, Fixed32.sech(Special.nan), "sech(nan)");
+static if (Special.hasInf) {
+Special.assertBits(0, Fixed32.sech(Special.inf), "sech(+inf)");
+Special.assertBits(0, Fixed32.sech(Special.nInf), "sech(-inf)");
+}
+Special.assertBits(Special.one, Fixed32.sech(Special.zero), "sech(0)");
+
+// asech
+Special.assertBits(Fixed32.inf, Fixed32.asech(Special.zero), "asech(0)");
+Special.assertBits(0, Fixed32.asech(Special.one), "asech(1)");
+Special.assertBits(Fixed32.nan, Fixed32.asech(Special.nUlp), "asech(x < 0)");
+Special.assertBits(Fixed32.nan, Fixed32.asech(Fixed32.add(Special.one, Special.ulp)), "asech(x > 1)");
+Special.assertBits(Fixed32.nan, Fixed32.asech(Special.nan), "asech(nan)");
+
+// csc
+Special.assertBits(Fixed32.nan, Fixed32.csc(Special.nan), "csc(nan)");
+Special.assertBits(Fixed32.nan, Fixed32.csc(Special.inf), "csc(+inf)");
+Special.assertBits(Fixed32.nan, Fixed32.csc(Special.nInf), "csc(-inf)");
+Special.assertBits(Fixed32.inf, Fixed32.csc(Special.zero), "csc(0)");
+
+// acsc
+Special.assertBits(Fixed32.nan, Fixed32.acsc(Special.zero), "acsc(0)");
+Special.assertBits(Fixed32.nan, Fixed32.acsc(Special.half), "acsc(1/2)");
+Special.assertBits(Fixed32.nan, Fixed32.acsc(Fixed32.neg(Special.half)), "acsc(-1/2)");
+Special.assertBits(Fixed32.nan, Fixed32.acsc(Special.nan), "acsc(nan)");
+static if (Special.hasInf) {
+Special.assertBits(0, Fixed32.acsc(Special.inf), "acsc(+inf)");
+Special.assertBits(0, Fixed32.acsc(Special.nInf), "acsc(-inf)");
+}
+Special.assertBits(Fixed32.halfPi, Fixed32.acsc(Special.one), "acsc(1)");
+Special.assertBits(-Fixed32.halfPi, Fixed32.acsc(Special.nOne), "acsc(-1)");
+
+// csch
+Special.assertBits(Fixed32.nan, Fixed32.csch(Special.nan), "csch(nan)");
+Special.assertBits(Fixed32.inf, Fixed32.csch(Special.zero), "csch(0)");
+static if (Special.hasInf) {
+Special.assertBits(0, Fixed32.csch(Special.inf), "csch(+inf)");
+Special.assertBits(0, Fixed32.csch(Special.nInf), "csch(-inf)");
+}
+
+// acsch
+Special.assertBits(Fixed32.inf, Fixed32.acsch(Special.zero), "acsch(0)");
+Special.assertBits(Fixed32.nan, Fixed32.acsch(Special.nan), "acsch(nan)");
+static if (Special.hasInf) {
+Special.assertBits(0, Fixed32.acsch(Special.inf), "acsch(+inf)");
+Special.assertBits(0, Fixed32.acsch(Special.nInf), "acsch(-inf)");
+}
+
+// cot
+Special.assertBits(Fixed32.inf, Fixed32.cot(Special.zero), "cot(0)");
+Special.assertBits(Fixed32.nan, Fixed32.cot(Special.inf), "cot(+inf)");
+Special.assertBits(Fixed32.nan, Fixed32.cot(Special.nInf), "cot(-inf)");
+Special.assertBits(Fixed32.nan, Fixed32.cot(Special.nan), "cot(nan)");
+
+// acot
+Special.assertBits(Fixed32.halfPi, Fixed32.acot(Special.zero), "acot(0)");
+Special.assertBits(Fixed32.nan, Fixed32.acot(Special.nan), "acot(nan)");
+static if (Special.hasInf) {
+Special.assertBits(0, Fixed32.acot(Special.inf), "acot(+inf)");
+Special.assertBits(0, Fixed32.acot(Special.nInf), "acot(-inf)");
+}
+Special.assertBits(Fixed32.pi / 4 + 1, Fixed32.acot(Special.one), "acot(1)");
+Special.assertBits(-(Fixed32.pi / 4 + 1), Fixed32.acot(Special.nOne), "acot(-1)");
+
+// coth
+Special.assertBits(Fixed32.nan, Fixed32.coth(Special.nan), "coth(nan)");
+Special.assertBits(Fixed32.inf, Fixed32.coth(Special.zero), "coth(0)");
+static if (Special.hasInf) {
+Special.assertBits(Fixed32.one, Fixed32.coth(Special.inf), "coth(+inf)");
+Special.assertBits(-Fixed32.one, Fixed32.coth(Special.nInf), "coth(-inf)");
+}
+// acoth
+Special.assertBits(Fixed32.inf, Fixed32.acoth(Special.one), "acoth(1)");
+Special.assertBits(-Fixed32.inf, Fixed32.acoth(Special.nOne), "acoth(-1)");
+Special.assertBits(Fixed32.nan, Fixed32.acoth(Special.zero), "acoth(-1 < x < 1)");
+Special.assertBits(Fixed32.nan, Fixed32.acoth(Special.nan), "acoth(nan)");
+static if (Special.hasInf) {
+Special.assertBits(0, Fixed32.acoth(Special.inf), "acoth(+inf)");
+Special.assertBits(0, Fixed32.acoth(Special.nInf), "acoth(-inf)");
+}

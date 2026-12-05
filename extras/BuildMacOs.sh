@@ -31,7 +31,7 @@ if [ -n "$CMPL_API" ] && ! $CMPL_BIN/cmpl -dump.scite "$CMPL_API" "$CMPL_BIN/lib
 fi
 
 # dump symbols, assembly, syntax tree and global variables
-TEST_FLAGS="$(echo -X+steps+fold+fast-stdin-glob-offsets -api/A/d/p -asm/n/s -ast -doc -use)"
+TEST_FLAGS="$(echo -X+steps+test+fold+fast-stdin-glob -api/A/d/p -asm/n/s -ast -doc -use)"
 if ! $CMPL_BIN/cmpl $TEST_FLAGS -debug/G/M -log/d/15 "$CMPL_BIN/test.cmpl" -dump.ast.xml "$CMPL_BIN/test.xml" "$CMPL_BIN/libFile.dylib" "$CMPL_BIN/libGfx.dylib" "cmplStd/test/test.cmpl"; then
 	echo "main test failed: $TEST_FLAGS"
 	exit 1
@@ -42,7 +42,7 @@ if ! $CMPL_BIN/cmpl $TEST_FLAGS -profile/t/P/G/M -dump.json "$CMPL_BIN/test.json
 	exit 1
 fi
 
-TEST_FLAGS=-X-stdin+steps-offsets+native
+TEST_FLAGS=-X-stdin+steps
 read -rsn1 -p "press T or enter to run in test mode, R for normal run, C to compile only, any other key to skip testing: "
 case "$REPLY" in
 	"T" | "t" | "")
